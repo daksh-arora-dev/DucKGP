@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -20,6 +22,9 @@ class Settings(BaseSettings):
 
     # IQPS Configuration
     iqps_base_url: str = ""
+
+    # Shared by the website ingestion command and MCP server.
+    rag_index_path: Path = Path("data/knowledge/iitkgp.sqlite3")
 
     # Supabase Configuration
     supabase_url: str = ""

@@ -43,3 +43,15 @@ npm run dev
 Open the local URL displayed in Terminal 3:
 http://localhost:5173/
 Keep all three terminals running while using the application.
+
+### 7. Enable official IIT KGP website answers
+
+Build the local website index once (and rerun this command when you want to refresh it):
+
+```powershell
+python -m kgp_student_assistant.knowledge.ingest --max-pages 100 --depth 2
+```
+
+The chat agent can then search indexed `iitkgp.ac.in` pages and PDFs and answer with
+source links. No additional API key or database service is required. For targeted
+URLs, coverage limits and refresh behavior, see [website retrieval](src/kgp_student_assistant/knowledge/README.md).
