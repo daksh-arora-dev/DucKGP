@@ -1,14 +1,20 @@
 # Official IIT KGP website retrieval
 
 The chat agent uses `search_iitkgp_website` through the existing MCP connection.
-It retrieves passages from a local SQLite FTS5 index, then writes an answer with
-source links. Ranking uses BM25 with English stemming and extra weight for titles.
-This is keyword retrieval: it needs no embedding model, model download, extra API
-key or database server. Paraphrase-only matches may be missed; try concrete keywords.
+The tool searches passages stored in the shared Supabase `knowledge_chunks` table
+using PostgreSQL full-text search, then returns source links and excerpts. It does
+not crawl the live site while a user is chatting and does not use embeddings.
+Search with concrete keywords; paraphrase-only matches may be missed.
 
-## Build or refresh the index
+## Build or refresh the shared index
 
-From the repository root, after installing the project dependencies:
+Apply both migrations to the Supabase project, and set `SUPABASE_URL` and
+`SUPABASE_SECRET_KEY` in the backend `.env`:
+
+- `20261215_website_knowledge.sql`
+- `20261215120000_knowledge_index_functions.sql`
+
+Then run from the repository root after installing the project dependencies:
 
 ```powershell
 python -m kgp_student_assistant.knowledge.ingest --max-pages 100 --depth 2
@@ -16,18 +22,23 @@ python -m kgp_student_assistant.knowledge.ingest --max-pages 100 --depth 2
 
 The command starts at `https://www.iitkgp.ac.in/`. To index a specific section or
 PDF, pass its actual website URL with `--url`; repeat that flag for multiple seeds.
-Use `--depth 0` to index only the supplied URLs. The command prints source and chunk
-counts, skips and per-URL failures. If nothing can be read it exits unsuccessfully
-and leaves the existing index untouched.
+Use `--depth 0` to index only the supplied URLs. After a readable batch, it prints
+source and chunk counts, visited URLs, discovered links, pending URLs, skips, and
+per-URL failures. If no page can be read, it leaves the existing search chunks
+unchanged.
 
-`RAG_INDEX_PATH` defaults to `data/knowledge/iitkgp.sqlite3`. Run ingestion and the
-MCP server from the same directory, or set an absolute path for both processes.
-The index is ignored by git. Searches do not crawl or call an LLM. No chat API or
-frontend change is required; answers and Markdown source links use the existing flow.
-Docker Compose mounts the host's `data/knowledge` directory into the MCP service
-read-only. Build the index on the host before starting Compose.
+Each successfully extracted page replaces that URL's chunks in Supabase. Pages
+that fail or have not yet been visited keep their earlier chunks. Text, title,
+source URL, fetch time, PDF page number and a content hash are stored for each
+chunk. Postgres builds the English search vector and ranks matching chunks. The
+database functions replace one source atomically and perform ranked search.
 
-## Refresh behavior and scope
+The Supabase tables and functions are restricted to trusted backend processes.
+Keep `SUPABASE_SECRET_KEY` private; do not put it in frontend code. Docker Compose
+passes the Supabase URL and secret key to the MCP service. The local ingestion
+command reads them from the repository `.env`.
+
+## Crawl behavior and scope
 
 - Fetches public HTML and text-based PDFs on the main domain and its www alias.
   Other subdomains, ERP, authenticated pages and external redirects are excluded.
@@ -36,16 +47,14 @@ read-only. Build the index on the host before starting Compose.
   than bypassed. A missing robots.txt (404) permits crawling.
 - Removes common HTML navigation and scripts; splits text into overlapping chunks
   of at most 1,800 characters. PDF results retain page numbers.
-- Updates successfully read URLs transactionally. Failed or unvisited URLs keep
-  their previous passages and original fetch timestamps. Repeated refreshes do
-  not duplicate a source. Deleted pages are **not** automatically purged; delete
-  the index and rebuild if a clean snapshot is needed.
-- Returns up to ten passages, with at most two per source, including fetch times.
-  Fetch times do not establish when a rule was published or which batch it covers.
+- Crawl progress and discovered links are stored centrally in Supabase, so separate
+  crawler runs can resume the shared queue. A crawl invocation processes up to
+  `--max-pages` pending URLs, then leaves the rest queued for a later run.
+- Pages become eligible for re-fetch three hours after their last attempt. The
+  three-hour schedule itself is external; this code does not start a scheduler.
+- Search returns up to ten passages, with at most two per source. Fetch times do not
+  establish when a rule was published or which student batch it applies to.
 
 Coverage depends on supplied seeds and crawl limits. There is no JavaScript
 rendering, OCR, automatic refresh schedule or semantic/vector search. Scanned PDFs
 and content loaded only by JavaScript need a separate ingestion approach.
-
-Keep extraction, crawling, storage and the MCP wrapper separate when extending this
-layer. `WebsiteIndex.search` is the boundary for adding semantic retrieval later.

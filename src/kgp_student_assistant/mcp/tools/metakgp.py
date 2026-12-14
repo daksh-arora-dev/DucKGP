@@ -13,14 +13,34 @@ async def find_empty_classrooms(
     floor: int | None = None,
     limit: int = 20,
 ) -> dict:
-    """Find available IIT KGP classrooms using MetaKGP Chillzone.
+    """Find rooms with no class scheduled in the published IIT KGP timetable.
 
-    Specify weekday and time, e.g. Monday at 15:00.
-    Defaults to the current IIT KGP weekday/time.
+    Use when a student asks for a classroom that appears free for studying,
+    meeting, or another activity. Data comes from MetaKGP Chillzone's timetable,
+    not sensors or live room checks. A free timetable slot does not guarantee that
+    a room is unlocked, unused, or available for booking.
 
-    Filter by NC, NR, Vikramshila, or floor 1-4.
+    Args:
+        day: Weekday to check, Monday through Friday. Accept a full name or common
+            three-letter abbreviation. If omitted, use today's IIT KGP weekday.
+        at_time: Start time in IIT KGP local time (IST), such as ``10:00``,
+            ``14:00``, or ``3pm``. ``now`` or omission uses the current local hour.
+            Only published teaching slots are supported: 08:00–13:00 and
+            14:00–18:00.
+        complex_name: ``Any`` (default), ``NC``, ``NR``, or ``Vikramshila``.
+        floor: Optional floor filter from 1 to 4. Only supported for rooms whose
+            code identifies a floor; omit it if unsure.
+        limit: Maximum number of room records to return; the implementation caps
+            this at 30.
 
-    Results are timetable-based, not live occupancy.
+    Returns:
+        The requested day and time slot, matching rooms, whether each is also free
+        in the next teaching slot or all day, and the data source. Errors are
+        returned in an ``error`` field when the day, time, filters, or data source
+        cannot be used.
+
+    This is a read-only timetable lookup. Never describe a listed room as
+    confirmed empty or reserved; advise the student to check it in person.
     """
 
     return await get_empty_classrooms(
@@ -38,12 +58,31 @@ async def where_is_my_prof(
     at_time: str | None = None,
     department: str | None = None,
 ) -> dict:
-    """Find a professor's scheduled classes using MetaKGP WIMP.
+    """Look up a professor's published teaching schedule in MetaKGP WIMP.
 
-    Returns scheduled courses, possible classrooms,
-    and other classes on the requested day.
+    Use when a student asks what classes a professor is scheduled to teach or
+    which possible classroom is listed for a class. This is a timetable lookup,
+    not live location tracking; it cannot establish where a professor is now.
 
-    This is not real-time professor location tracking.
+    Args:
+        professor_name: Full or partial professor name, with at least 3 characters.
+            Use the name supplied by the student; avoid guessing among people with
+            similar names.
+        day: Optional weekday, Monday through Friday; accepts a full name or
+            three-letter abbreviation. If omitted, uses today's IIT KGP weekday.
+        at_time: Optional time in IST, such as ``10:00`` or ``3pm``. ``now`` or
+            omission uses the current local hour. Only published teaching slots
+            are supported.
+        department: Optional department name/code to narrow matching professors.
+
+    Returns:
+        Matching professor records with department/profile, classes for the day,
+        possible rooms, and classes scheduled in the requested slot. If there is
+        no name match, the result may include suggestions. Data errors are
+        reported in an ``error`` field.
+
+    This is a read-only lookup. Describe rooms as timetable-listed possibilities,
+    not confirmed current locations; class schedules may be outdated or changed.
     """
 
     return await get_professor_schedule(

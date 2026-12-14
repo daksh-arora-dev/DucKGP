@@ -5,9 +5,8 @@ services:
     environment:
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8001
-      RAG_INDEX_PATH: /app/data/knowledge/iitkgp.sqlite3
-    volumes:
-      - ./data/knowledge:/app/data/knowledge:ro
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
     expose:
       - "8001"
   api:

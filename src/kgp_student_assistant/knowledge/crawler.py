@@ -1,19 +1,16 @@
 """Bounded, resumable crawling for the public IIT KGP website."""
 
-import json
 import time
-from collections import deque
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
-from uuid import uuid4
 
 import httpx
 
-from kgp_student_assistant.core.config import settings
 from kgp_student_assistant.knowledge.documents import Document, extract_html, extract_pdf
+from kgp_student_assistant.knowledge.state_store import SupabaseCrawlState
 
 HOME_URL = "https://www.iitkgp.ac.in/"
 ALLOWED_HOSTS = {"iitkgp.ac.in", "www.iitkgp.ac.in"}
@@ -63,101 +60,24 @@ class CrawlResult:
     visited_urls: list[str] = field(default_factory=list)
     discovered_links: list[dict[str, str]] = field(default_factory=list)
     pending_urls: list[str] = field(default_factory=list)
-    state_path: str = ""
+    pending_count: int = 0
+    run_id: str = ""
 
 
 class WebsiteCrawler:
-    """Fetch pages in bounded batches and persist the remaining URL queue as JSON."""
+    """Fetch bounded batches and persist shared crawl progress in Supabase."""
 
     def __init__(
         self,
         client: httpx.Client,
         delay: float = 1.0,
-        state_path: Path | None = None,
         revisit_after_hours: int = REVISIT_AFTER_HOURS,
     ):
         self.client = client
         self.delay = delay
-        self.state_path = state_path or settings.rag_index_path.with_name("crawl_state.json")
-        self.revisit_after = timedelta(hours=revisit_after_hours)
+        self.revisit_after_hours = revisit_after_hours
+        self.state_store = SupabaseCrawlState(client)
         self.robots: dict[str, RobotFileParser] = {}
-        self.state = self._load_state()
-
-    def _load_state(self) -> dict:
-        if not self.state_path.exists():
-            return {"version": 1, "pages": {}, "links": [], "runs": []}
-        try:
-            state = json.loads(self.state_path.read_text(encoding="utf-8"))
-            if not isinstance(state, dict) or not isinstance(state.get("pages"), dict):
-                raise ValueError("crawl state must contain a pages object")
-            state.setdefault("version", 1)
-            state.setdefault("links", [])
-            state.setdefault("runs", [])
-            return state
-        except (OSError, json.JSONDecodeError, ValueError) as exc:
-            raise ValueError(f"Could not read crawl state file {self.state_path}: {exc}") from exc
-
-    def _save_state(self) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
-        temporary.write_text(
-            json.dumps(self.state, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-        temporary.replace(self.state_path)
-
-    @staticmethod
-    def _now() -> str:
-        return datetime.now(UTC).isoformat()
-
-    @staticmethod
-    def _time(value: str | None) -> datetime | None:
-        if not value:
-            return None
-        try:
-            return datetime.fromisoformat(value)
-        except ValueError:
-            return None
-
-    def _remember_url(
-        self, url: str, depth: int, discovered_from: str | None, now: str
-    ) -> bool:
-        """Add a newly discovered URL to persistent state; return True if new."""
-        pages = self.state["pages"]
-        page = pages.get(url)
-        is_new = page is None
-        if is_new:
-            pages[url] = {
-                "status": "pending",
-                "depth": depth,
-                "first_seen_at": now,
-                "last_seen_at": now,
-                "last_attempt_at": None,
-                "last_fetched_at": None,
-                "attempts": 0,
-                "final_url": None,
-                "content_type": None,
-                "last_error": None,
-            }
-        else:
-            page["last_seen_at"] = now
-            page["depth"] = min(int(page.get("depth", depth)), depth)
-
-        if discovered_from:
-            edge = {"from": discovered_from, "to": url}
-            if edge not in self.state["links"]:
-                self.state["links"].append(edge)
-        return is_new
-
-    def _schedule_due_pages(self, now: datetime) -> None:
-        """Put old visited pages and old failures back into the pending queue."""
-        for page in self.state["pages"].values():
-            # A process may have stopped while a page was marked as fetching.
-            if page.get("status") == "fetching":
-                page["status"] = "pending"
-            timestamp = self._time(page.get("last_attempt_at"))
-            if page.get("status") in {"visited", "failed"} and timestamp:
-                if now - timestamp >= self.revisit_after:
-                    page["status"] = "pending"
 
     def _download(self, url: str, *, check_robots: bool = True) -> tuple[str, bytes, str]:
         for _ in range(6):
@@ -207,134 +127,133 @@ class WebsiteCrawler:
         urls = [official_url(seed) for seed in seeds]
         if not urls or any(url is None for url in urls):
             raise ValueError("Seeds must be public URLs on iitkgp.ac.in or www.iitkgp.ac.in.")
+        seeds = list(dict.fromkeys(urls))
+        run_id = self.state_store.start_run(seeds, max_pages, max_depth)
+        result = CrawlResult(run_id=run_id)
 
-        now = datetime.now(UTC)
-        now_text = now.isoformat()
-        self._schedule_due_pages(now)
-        for seed in dict.fromkeys(urls):
-            self._remember_url(seed, 0, None, now_text)
-            page = self.state["pages"][seed]
-            if page.get("status") in {"visited", "failed"}:
-                last_attempt = self._time(page.get("last_attempt_at"))
-                if last_attempt is None or now - last_attempt >= self.revisit_after:
-                    page["status"] = "pending"
+        try:
+            self.state_store.schedule_due_pages(self.revisit_after_hours)
+            self.state_store.enqueue_urls([(url, 0) for url in seeds])
+            # Work only on the batch claimed at the start of this run.
+            # Newly found links stay pending for the next scheduled shift.
+            batch = self.state_store.pending_pages(max_pages)
 
-        run_id = str(uuid4())
-        run = {
-            "id": run_id,
-            "started_at": now_text,
-            "finished_at": None,
-            "seeds": list(dict.fromkeys(urls)),
-            "max_pages": max_pages,
-            "max_depth": max_depth,
-            "visited_urls": [],
-            "discovered_links": [],
-            "errors": [],
-            "pending_count": 0,
-        }
-        self.state["runs"].append(run)
-        self.state["runs"] = self.state["runs"][-100:]
-        self._save_state()
+            for page in batch:
+                url = page["url"]
+                depth = int(page["depth"])
+                result.visited += 1
+                result.visited_urls.append(url)
+                attempted_at = datetime.now(UTC).isoformat()
+                self.state_store.set_page(
+                    url,
+                    {
+                        "status": "fetching",
+                        "attempts": int(page.get("attempts", 0)) + 1,
+                        "last_attempt_at": attempted_at,
+                        "last_run_id": run_id,
+                        "last_error": None,
+                    },
+                )
 
-        pages = self.state["pages"]
-        pending = [
-            (url, int(page.get("depth", 0)))
-            for url, page in pages.items()
-            if page.get("status") == "pending"
-        ]
-        pending.sort(
-            key=lambda item: (
-                pages[item[0]].get("last_fetched_at") is not None,
-                pages[item[0]].get("last_fetched_at") or pages[item[0]].get("first_seen_at", ""),
-                item[1],
-                item[0],
-            )
-        )
-        queue = deque(pending)
-        queued = {url for url, _ in pending}
-        result = CrawlResult(state_path=str(self.state_path))
-        completed_this_run: set[str] = set()
-        discovery_budget = max_pages * 10
-        new_urls_this_run = 0
+                try:
+                    final_url, content, content_type = self._download(url)
+                    fetched_at = datetime.now(UTC).isoformat()
+                    if "application/pdf" in content_type or content.startswith(b"%PDF-"):
+                        documents = extract_pdf(content, final_url, fetched_at)
+                        links = []
+                    elif "text/html" in content_type or "application/xhtml+xml" in content_type:
+                        html = httpx.Response(
+                            200, headers={"content-type": content_type}, content=content
+                        ).text
+                        documents, links = extract_html(html, final_url, fetched_at)
+                    else:
+                        self.state_store.set_page(
+                            url,
+                            {
+                                "status": "skipped",
+                                "final_url": final_url,
+                                "content_type": content_type,
+                                "last_fetched_at": fetched_at,
+                            },
+                        )
+                        result.skipped += 1
+                        continue
 
-        while queue and result.visited < max_pages:
-            url, depth = queue.popleft()
-            queued.discard(url)
-            if url in completed_this_run:
-                continue
-            completed_this_run.add(url)
-            page = pages[url]
-            result.visited += 1
-            result.visited_urls.append(url)
-            page["status"] = "fetching"
-            page["attempts"] = int(page.get("attempts", 0)) + 1
-            page["last_attempt_at"] = self._now()
-            page["last_error"] = None
-            self._save_state()
-
-            try:
-                final_url, content, content_type = self._download(url)
-                fetched_at = self._now()
-                page["final_url"] = final_url
-                page["content_type"] = content_type
-                page["last_fetched_at"] = fetched_at
-
-                if "application/pdf" in content_type or content.startswith(b"%PDF-"):
-                    documents = extract_pdf(content, final_url, fetched_at)
-                    links = []
-                elif "text/html" in content_type or "application/xhtml+xml" in content_type:
-                    html = httpx.Response(
-                        200, headers={"content-type": content_type}, content=content
-                    ).text
-                    documents, links = extract_html(html, final_url, fetched_at)
-                else:
-                    page["status"] = "skipped"
-                    result.skipped += 1
-                    self._save_state()
+                except (httpx.HTTPError, ValueError, OSError) as exc:
+                    message = f"{url}: {exc}"
+                    self.state_store.set_page(
+                        url, {"status": "failed", "last_error": str(exc)}
+                    )
+                    result.errors.append(message)
                     continue
 
                 readable = [document for document in documents if document.text.strip()]
                 result.documents.extend(readable)
-                page["status"] = "visited"
+                page_values: dict[str, Any] = {
+                    "status": "visited",
+                    "final_url": final_url,
+                    "content_type": content_type,
+                    "last_fetched_at": fetched_at,
+                    "last_error": None,
+                }
                 if not readable:
                     message = f"{final_url}: no extractable text (OCR is not enabled)."
-                    page["last_error"] = message
+                    page_values["last_error"] = message
                     result.errors.append(message)
+                self.state_store.set_page(url, page_values)
 
-                if depth < max_depth:
-                    for link in links:
-                        target = official_url(link, final_url)
-                        if not target:
-                            continue
-                        edge = {"from": final_url, "to": target}
-                        if edge not in self.state["links"]:
-                            self.state["links"].append(edge)
-                        result.discovered_links.append(edge)
-                        is_new = target not in pages
-                        if is_new and new_urls_this_run >= discovery_budget:
-                            continue
-                        self._remember_url(target, depth + 1, final_url, fetched_at)
-                        if is_new:
-                            new_urls_this_run += 1
-                        target_page = pages[target]
-                        if target_page.get("status") == "pending" and target not in queued:
-                            queue.append((target, int(target_page.get("depth", depth + 1))))
-                            queued.add(target)
-                self._save_state()
-            except (httpx.HTTPError, ValueError, OSError) as exc:
-                message = f"{url}: {exc}"
-                page["status"] = "failed"
-                page["last_error"] = str(exc)
-                result.errors.append(message)
-                self._save_state()
+                if depth < max_depth and links:
+                    targets = list(
+                        dict.fromkeys(
+                            target
+                            for link in links
+                            if (target := official_url(link, final_url)) is not None
+                        )
+                    )
+                    result.discovered_links.extend(
+                        self.state_store.record_links(
+                            final_url, targets, depth + 1, run_id
+                        )
+                    )
 
-        result.pending_urls = sorted(
-            url for url, page in pages.items() if page.get("status") == "pending"
-        )
-        run["finished_at"] = self._now()
-        run["visited_urls"] = result.visited_urls
-        run["discovered_links"] = result.discovered_links
-        run["errors"] = result.errors
-        run["pending_count"] = len(result.pending_urls)
-        self._save_state()
-        return result
+            result.pending_urls, result.pending_count = self.state_store.pending_snapshot()
+            status = "succeeded" if not result.errors else (
+                "partial" if result.documents else "failed"
+            )
+            self.state_store.finish_run(
+                run_id,
+                status=status,
+                visited_count=result.visited,
+                skipped_count=result.skipped,
+                pending_count=result.pending_count,
+                errors=result.errors,
+                details={
+                    "visited_urls": result.visited_urls,
+                    "discovered_links": result.discovered_links,
+                    "pending_urls_sample": result.pending_urls,
+                },
+            )
+            return result
+        except Exception as exc:
+            # Leave a useful run record if a database or unexpected error stops the batch.
+            try:
+                pending_urls, pending_count = self.state_store.pending_snapshot()
+                result.pending_urls = pending_urls
+                result.pending_count = pending_count
+                errors = [*result.errors, str(exc)]
+                self.state_store.finish_run(
+                    run_id,
+                    status="failed",
+                    visited_count=result.visited,
+                    skipped_count=result.skipped,
+                    pending_count=pending_count,
+                    errors=errors,
+                    details={
+                        "visited_urls": result.visited_urls,
+                        "discovered_links": result.discovered_links,
+                        "pending_urls_sample": pending_urls,
+                    },
+                )
+            except Exception:
+                pass
+            raise

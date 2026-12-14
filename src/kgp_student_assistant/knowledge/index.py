@@ -1,11 +1,15 @@
-"""A small, persistent BM25 retriever backed by SQLite FTS5."""
+"""Website passage indexing: legacy SQLite plus the shared Supabase index."""
 
+import hashlib
 import re
 import sqlite3
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
+import httpx
+
+from kgp_student_assistant.core.config import settings
 from kgp_student_assistant.knowledge.documents import Document, chunk_text
 
 STOP_WORDS = frozenset(
@@ -62,6 +66,8 @@ STOP_WORDS = frozenset(
 
 
 class WebsiteIndex:
+    """Legacy local SQLite index retained for existing scripts and tests."""
+
     def __init__(self, path: Path):
         self.path = Path(path)
 
@@ -130,6 +136,120 @@ class WebsiteIndex:
                     "title": row["title"],
                     "url": row["url"] + (f"#page={page}" if page else ""),
                     "text": row["text"],
+                    "fetched_at": row["fetched_at"],
+                    "page": page,
+                }
+            )
+            if len(results) == limit:
+                break
+        return {"status": "ok" if results else "no_matches", "results": results}
+
+
+class SupabaseWebsiteIndex:
+    """Shared Postgres full-text index accessed through Supabase PostgREST."""
+
+    def __init__(self, client: httpx.Client):
+        if not settings.supabase_url or not settings.supabase_secret_key:
+            raise RuntimeError(
+                "SUPABASE_URL and SUPABASE_SECRET_KEY must be set to use website search."
+            )
+        self.client = client
+        self.base_url = settings.supabase_url.rstrip("/") + "/rest/v1"
+        self.headers = {
+            "apikey": settings.supabase_secret_key,
+            "Content-Type": "application/json",
+        }
+
+    def update(self, documents: list[Document]) -> int:
+        """Replace chunks for each successfully extracted source."""
+        grouped: dict[str, list[dict]] = {}
+        for document in documents:
+            for chunk in chunk_text(document.text):
+                grouped.setdefault(document.url, []).append(
+                    {
+                        "title": document.title,
+                        "content": chunk,
+                        "fetched_at": document.fetched_at,
+                        "pdf_page": document.page,
+                    }
+                )
+        if not grouped or not any(grouped.values()):
+            raise ValueError("No readable content found; the existing index was left unchanged.")
+
+        written = 0
+        for source_url, chunks in grouped.items():
+            if not chunks:
+                continue
+            payload_chunks = []
+            for number, chunk in enumerate(chunks):
+                digest = hashlib.sha256(chunk["content"].encode("utf-8")).hexdigest()
+                payload_chunks.append(
+                    {
+                        "chunk_number": number,
+                        **chunk,
+                        "content_hash": digest,
+                    }
+                )
+            response = self.client.post(
+                f"{self.base_url}/rpc/replace_knowledge_source_chunks",
+                headers=self.headers,
+                json={"p_source_url": source_url, "p_chunks": payload_chunks},
+            )
+            response.raise_for_status()
+            written += int(response.json())
+        return written
+
+    def search(self, query: str, limit: int = 5) -> dict:
+        query = query.strip()
+        if not query or len(query) > 1000:
+            raise ValueError("Use a search query between 1 and 1000 characters.")
+        if not 1 <= limit <= 10:
+            raise ValueError("limit must be between 1 and 10.")
+        terms = list(
+            dict.fromkeys(
+                word
+                for word in re.findall(r"[^\W_]+", query.casefold())
+                if len(word) > 1 and word not in STOP_WORDS
+            )
+        )[:32]
+        if not terms:
+            return {"status": "no_matches", "results": []}
+
+        # The tokens come from a restrictive word-only expression, so they cannot
+        # inject Postgres search operators. OR keeps the old keyword-search behavior.
+        safe_query = " OR ".join(terms)
+        response = self.client.post(
+            f"{self.base_url}/rpc/search_knowledge_chunks",
+            headers=self.headers,
+            json={"p_query": safe_query, "p_limit": min(limit * 10, 100)},
+        )
+        response.raise_for_status()
+        rows = response.json()
+
+        if not rows:
+            existence = self.client.get(
+                f"{self.base_url}/knowledge_chunks",
+                headers=self.headers,
+                params={"select": "chunk_id", "limit": "1"},
+            )
+            existence.raise_for_status()
+            if not existence.json():
+                return {"status": "not_indexed", "results": []}
+
+        results = []
+        per_source = Counter()
+        for row in rows:
+            source_url = row["source_url"]
+            if per_source[source_url] >= 2:
+                continue
+            per_source[source_url] += 1
+            page = row.get("pdf_page")
+            results.append(
+                {
+                    "citation_id": f"iitkgp-{row['chunk_id']}",
+                    "title": row["title"],
+                    "url": source_url + (f"#page={page}" if page else ""),
+                    "text": row["content"],
                     "fetched_at": row["fetched_at"],
                     "page": page,
                 }

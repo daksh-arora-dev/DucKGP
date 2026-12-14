@@ -41,10 +41,30 @@ async def search_gmail(
     query: str,
     limit: int = 5,
 ) -> list[dict]:
-    """Search the authenticated student's connected Gmail.
+    """Search the current student's connected Gmail mailbox for matching messages.
 
-    Supports Gmail search queries, including:
-    in:inbox, in:sent, is:unread, from:, after:.
+    Use this only when the student asks about their own email, such as finding a
+    message, checking its sender/date/subject, or retrieving relevant email text.
+    This searches Gmail with Google's query syntax; useful operators include
+    ``in:inbox``, ``in:sent``, ``is:unread``, ``from:address``, ``to:address``,
+    ``subject:words``, ``after:YYYY/MM/DD`` and ``before:YYYY/MM/DD``. Combine
+    operators with ordinary keywords for narrower results.
+
+    Args:
+        query: Gmail search expression. Pass the student's intent as search terms
+            and Gmail operators; do not invent an address or date filter.
+        limit: Requested number of messages. This tool returns at most 3 messages.
+
+    Returns:
+        A list of matching messages with id, sender, recipient, subject, date and
+        plain-text body (or Gmail snippet when no plain text is available). Bodies
+        are truncated to 2,500 characters each. An empty list means no messages
+        matched the query.
+
+    This is a read-only search: it does not send, delete, label, archive or mark
+    messages as read. Results come from the authenticated student's connected
+    account only. If Gmail is not connected or its permission expired, ask the
+    student to connect/reconnect it; do not claim that no matching email exists.
     """
 
     user_id = await get_authenticated_user()
