@@ -26,6 +26,11 @@ def refresh(args: argparse.Namespace) -> dict:
         "sources_updated": len({document.url for document in result.documents}),
         "chunks_written": chunks,
         "visited": result.visited,
+        "visited_urls": result.visited_urls,
+        "discovered_links": result.discovered_links,
+        "pending_count": len(result.pending_urls),
+        "pending_urls": result.pending_urls,
+        "crawl_state_path": result.state_path,
         "skipped": result.skipped,
         "errors": result.errors,
         "index_path": str(settings.rag_index_path),
@@ -36,7 +41,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Index public IIT KGP HTML pages and PDFs.")
     parser.add_argument("--url", dest="urls", action="append", help="Seed URL; may be repeated.")
     parser.add_argument("--max-pages", type=int, default=100, help="Fetch at most this many URLs.")
-    parser.add_argument("--depth", type=int, default=2, help="Follow links up to this depth.")
+    parser.add_argument("--depth", type=int, default=10, help="Follow links up to this depth.")
     args = parser.parse_args()
     try:
         report = refresh(args)

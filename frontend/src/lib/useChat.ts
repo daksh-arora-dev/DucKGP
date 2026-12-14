@@ -45,7 +45,14 @@ export function useChat(userId: string | undefined) {
     setConversations((cur) => cur.map((c) => (c.id === id ? fn(c) : c))), []);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      const fresh = createConversation();
+      setConversations([fresh]);
+      setSelectedId(fresh.id);
+      setLoadError('');
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true); setLoadError('');
     (async () => {
@@ -130,23 +137,23 @@ export function useChat(userId: string | undefined) {
     cancel(id);
     const conv = convRef.current.find((c) => c.id === id);
     try {
-      if (conv?.messages.length) await deleteCloudConversation(id);
+      if (conv?.messages.length && userId) await deleteCloudConversation(id);
       const rest = convRef.current.filter((c) => c.id !== id);
       const next = rest.some((c) => c.messages.length === 0) ? rest : [createConversation(), ...rest];
       setConversations(next);
       if (selectedId === id) setSelectedId(next.find((c) => !c.archivedAt)?.id ?? next[0].id);
       toast('info', 'Conversation deleted');
     } catch (e) { toast('error', 'Could not delete chat', e instanceof Error ? e.message : undefined); duck.error(); }
-  }, [cancel, selectedId]);
+  }, [cancel, selectedId, userId]);
 
   const rename = useCallback(async (id: string, title: string) => {
     const clean = title.replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!clean) return;
     const before = convRef.current.find((c) => c.id === id)?.title;
     patchConv(id, (c) => ({ ...c, title: clean }));
-    try { await renameCloudConversation(id, clean); }
+    try { if (userId) await renameCloudConversation(id, clean); }
     catch (e) { if (before) patchConv(id, (c) => ({ ...c, title: before })); toast('error', 'Rename failed', e instanceof Error ? e.message : undefined); }
-  }, [patchConv]);
+  }, [patchConv, userId]);
 
   const toggleFlag = useCallback(async (id: string, flag: 'pinned_at' | 'archived_at') => {
     if (!caps.organize) { toast('info', 'Needs migration 02', 'Pin and archive require the optional organize-chats migration.'); return; }

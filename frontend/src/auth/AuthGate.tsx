@@ -80,6 +80,10 @@ export default function AuthGate() {
   }, [userId, retryCount]);
 
 
+  if (import.meta.env.VITE_BYPASS_AUTH === 'true') {
+    return <App key={userId ?? 'guest'} />;
+  }
+
   // 1. Authentication is loading
   if (authLoading) {
     return <div className="auth-page">Checking authentication...</div>;
