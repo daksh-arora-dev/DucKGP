@@ -3,7 +3,7 @@
 from fastmcp import FastMCP
 
 from kgp_student_assistant.core.config import settings
-from kgp_student_assistant.mcp.tools.gmail import search_gmail
+from kgp_student_assistant.mcp.tools.gmail import search_email, search_gmail
 from kgp_student_assistant.mcp.tools.health import ping
 from kgp_student_assistant.mcp.tools.iqps import search_pyqs
 from kgp_student_assistant.mcp.tools.metakgp import (
@@ -25,6 +25,7 @@ mcp.tool(search_iitkgp_website)
 
 # User-specific tools
 mcp.tool(search_gmail)
+mcp.tool(search_email)
 
 
 def main():

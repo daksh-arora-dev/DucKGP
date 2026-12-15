@@ -13,6 +13,7 @@ import httpx
 from kgp_student_assistant.core.config import settings
 from kgp_student_assistant.knowledge.documents import Document, chunk_by_section, chunk_text
 from kgp_student_assistant.knowledge.embedding_client import EmbeddingClient, embedding_model_id
+from kgp_student_assistant.knowledge.reranker import NoOpReranker, Reranker
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ class WebsiteIndex:
 class SupabaseWebsiteIndex:
     """Shared Postgres full-text index accessed through Supabase PostgREST."""
 
-    def __init__(self, client: httpx.Client):
+    def __init__(self, client: httpx.Client, reranker: Reranker | None = None):
         if not settings.supabase_url or not settings.supabase_secret_key:
             raise RuntimeError(
                 "SUPABASE_URL and SUPABASE_SECRET_KEY must be set to use website search."
@@ -163,6 +164,7 @@ class SupabaseWebsiteIndex:
             "apikey": settings.supabase_secret_key,
             "Content-Type": "application/json",
         }
+        self.reranker = reranker or NoOpReranker()
 
     def update(self, documents: list[Document]) -> int:
         """Replace chunks for each successfully extracted source."""
@@ -231,7 +233,7 @@ class SupabaseWebsiteIndex:
             response.raise_for_status()
             rows = response.json()
             if rows:
-                return self._format_results(rows, limit)
+                return self._format_results(rows, limit, query)
         except (ValueError, RuntimeError, httpx.HTTPError) as exc:
             # Keep keyword retrieval available when embeddings are unconfigured or down.
             logger.info("Hybrid website search unavailable; using keyword search (%s)", type(exc).__name__)
@@ -269,10 +271,9 @@ class SupabaseWebsiteIndex:
             if not existence.json():
                 return {"status": "not_indexed", "results": []}
 
-        return self._format_results(rows, limit)
+        return self._format_results(rows, limit, query)
 
-    @staticmethod
-    def _format_results(rows: list[dict], limit: int) -> dict:
+    def _format_results(self, rows: list[dict], limit: int, query: str) -> dict:
         results = []
         per_source = Counter()
         for row in rows:
@@ -292,6 +293,5 @@ class SupabaseWebsiteIndex:
                     "page": page,
                 }
             )
-            if len(results) == limit:
-                break
+        results = self.reranker.rerank(query, results, limit=limit)
         return {"status": "ok" if results else "no_matches", "results": results}
