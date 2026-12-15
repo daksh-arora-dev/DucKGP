@@ -101,13 +101,12 @@ export function useChat(userId: string | undefined) {
     const controller = new AbortController();
     controllers.current.set(id, controller);
     const conv = convRef.current.find((c) => c.id === id);
-    const previous = conv?.messages.filter((m) => !m.error) ?? [];
     const outgoing: ChatMessage = { id: crypto.randomUUID(), role: 'user', content, createdAt: Date.now(), local: true };
     patchConv(id, (c) => ({ ...c, title: c.messages.length === 0 ? conversationTitle(content) : c.title, messages: [...c.messages, outgoing], updatedAt: Date.now() }));
     setStopped((s) => ({ ...s, [id]: false }));
     setBusy(id, true); duck.thinking(true); sfx('send');
     try {
-      const result = await sendChatMessage(content, id, previous, controller.signal);
+      const result = await sendChatMessage(content, id, controller.signal);
       const incoming: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', content: result.reply, createdAt: Date.now(), toolsUsed: result.toolsUsed, sources: result.sources, local: true };
       patchConv(id, (c) => ({ ...c, messages: [...c.messages, incoming], updatedAt: Date.now() }));
       duck.thinking(false); duck.success(); sfx('done');

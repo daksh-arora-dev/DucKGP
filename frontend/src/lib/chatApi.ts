@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatReply } from './types';
+import type { ChatReply } from './types';
 import { supabase } from './supabase';
 import { API_BASE } from './api';
 
@@ -13,7 +13,7 @@ interface ApiResponse {
  * POST /chat. The backend returns one JSON body (no streaming) and persists both messages itself.
  * Aborting only stops the browser from waiting; the server may still finish and save the reply.
  */
-export async function sendChatMessage(message: string, conversationId: string, history: ChatMessage[], signal?: AbortSignal): Promise<ChatReply> {
+export async function sendChatMessage(message: string, conversationId: string, signal?: AbortSignal): Promise<ChatReply> {
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session) throw new Error('Please log in to continue.');
 
@@ -23,7 +23,7 @@ export async function sendChatMessage(message: string, conversationId: string, h
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}` },
       signal,
-      body: JSON.stringify({ message, conversation_id: conversationId, history: history.map(({ role, content }) => ({ role, content })) }),
+      body: JSON.stringify({ message, conversation_id: conversationId }),
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
