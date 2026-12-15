@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     gmail_sync_max_concurrency: int = 4
     gmail_sync_batch_size: int = 50
     gmail_sync_job_poll_seconds: float = 5.0
+    gmail_sync_interval_minutes: int = 15
+    gmail_sync_stale_job_minutes: int = 30
+    gmail_api_max_retries: int = 5
+    gmail_api_retry_base_seconds: float = 1.0
 
 
 settings = Settings()

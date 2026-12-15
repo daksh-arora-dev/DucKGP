@@ -1,12 +1,15 @@
 """OAuth authorization-code flow, bound to the verified DucKGP user."""
-from datetime import datetime, timedelta, timezone
-from hashlib import sha256
+import logging
 import secrets
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 
 from kgp_student_assistant.api.auth import require_user_id
 from kgp_student_assistant.core.config import settings
@@ -14,6 +17,12 @@ from kgp_student_assistant.integrations.gmail import admin_db, cipher
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+logger = logging.getLogger(__name__)
+
+
+class GmailIndexRequest(BaseModel):
+    consent: Literal[True]
+    months_back: int = Field(default=6, ge=1, le=120)
 
 
 @router.post("/connect")
@@ -22,7 +31,7 @@ async def connect_gmail(user_id: str = Depends(require_user_id)):
     await admin_db("POST", "gmail_oauth_states", payload={
         "state_hash": sha256(state.encode()).hexdigest(),
         "user_id": user_id,
-        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat(),
+        "expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
     })
     params = {
         "client_id": settings.google_client_id,
@@ -45,7 +54,7 @@ async def gmail_callback(state: str = "", code: str = "", error: str = ""):
     # Atomic one-time state consumption prevents forged/replayed callbacks.
     rows = await admin_db("DELETE", "gmail_oauth_states", params={
         "state_hash": f"eq.{sha256(state.encode()).hexdigest()}",
-        "expires_at": f"gt.{datetime.now(timezone.utc).isoformat()}",
+        "expires_at": f"gt.{datetime.now(UTC).isoformat()}",
     })
     if not rows:
         return RedirectResponse(f"{frontend}/?gmail=expired")
@@ -78,7 +87,7 @@ async def gmail_callback(state: str = "", code: str = "", error: str = ""):
         "encrypted_refresh_token": cipher().encrypt(
             tokens["refresh_token"].encode()
         ).decode(),
-        "connected_at": datetime.now(timezone.utc).isoformat(),
+        "connected_at": datetime.now(UTC).isoformat(),
     })
     return RedirectResponse(f"{frontend}/?gmail=connected")
 
@@ -92,9 +101,97 @@ async def gmail_status(user_id: str = Depends(require_user_id)):
     return {"connected": bool(rows), "email": rows[0]["email"] if rows else None}
 
 
+@router.post("/indexing")
+async def start_gmail_indexing(
+    payload: GmailIndexRequest,
+    user_id: str = Depends(require_user_id),
+):
+    """Start a private Gmail backfill after explicit user consent."""
+    connections = await admin_db(
+        "GET", "gmail_connections",
+        params={"user_id": f"eq.{user_id}", "select": "user_id"},
+    )
+    if not connections:
+        raise HTTPException(409, "Connect Gmail before enabling email indexing.")
+    try:
+        jobs = await admin_db(
+            "POST", "rpc/start_gmail_indexing",
+            payload={"p_user_id": user_id, "p_scope_months": payload.months_back},
+        )
+    except httpx.HTTPStatusError as exc:
+        logger.warning("Could not enqueue Gmail indexing (%s)", exc.response.status_code)
+        raise HTTPException(503, "Could not start Gmail indexing.") from exc
+    if not jobs:
+        raise HTTPException(503, "Could not start Gmail indexing.")
+    job = jobs[0] if isinstance(jobs, list) else jobs
+    states = await admin_db(
+        "GET", "gmail_sync_state",
+        params={"user_id": f"eq.{user_id}", "select": "scope_months"},
+    )
+    return {
+        "job_id": job.get("job_id"),
+        "status": job.get("job_status", "queued"),
+        "months_back": states[0].get("scope_months", payload.months_back) if states else payload.months_back,
+    }
+
+
+@router.get("/indexing/status")
+async def gmail_indexing_status(user_id: str = Depends(require_user_id)):
+    rows = await admin_db(
+        "GET", "gmail_sync_state",
+        params={
+            "user_id": f"eq.{user_id}",
+            "select": "scope_months,status,last_synced_at,last_error,updated_at",
+        },
+    )
+    if not rows:
+        return {"enabled": False, "status": "not_enabled"}
+    state = rows[0]
+    return {
+        "enabled": True,
+        "scope_months": state["scope_months"],
+        "status": state["status"],
+        "last_synced_at": state.get("last_synced_at"),
+        "last_error": state.get("last_error"),
+        "updated_at": state["updated_at"],
+    }
+
+
+@router.post("/indexing/disconnect-and-delete")
 @router.delete("/disconnect")
 async def gmail_disconnect(user_id: str = Depends(require_user_id)):
-    await admin_db(
-        "DELETE", "gmail_connections", params={"user_id": f"eq.{user_id}"}
+    """Revoke Gmail access, then delete this user's index, state, and jobs."""
+    revoke_failed = False
+    connections = await admin_db(
+        "GET", "gmail_connections",
+        params={"user_id": f"eq.{user_id}", "select": "encrypted_refresh_token"},
     )
-    return {"connected": False}
+    if connections:
+        refresh_token = cipher().decrypt(
+            connections[0]["encrypted_refresh_token"].encode()
+        ).decode()
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.post(
+                    "https://oauth2.googleapis.com/revoke",
+                    data={"token": refresh_token},
+                )
+            response.raise_for_status()
+        except (httpx.HTTPError, OSError) as exc:
+            revoke_failed = True
+            logger.warning("Google token revocation failed (%s)", type(exc).__name__)
+
+    # Delete private local data even if Google's revocation endpoint is unavailable.
+    await admin_db("DELETE", "jobs", params={
+        "user_id": f"eq.{user_id}", "job_type": "eq.gmail_sync",
+    })
+    await admin_db("DELETE", "email_chunks", params={"user_id": f"eq.{user_id}"})
+    await admin_db("DELETE", "gmail_sync_state", params={"user_id": f"eq.{user_id}"})
+    await admin_db("DELETE", "gmail_oauth_states", params={"user_id": f"eq.{user_id}"})
+    await admin_db("DELETE", "gmail_connections", params={"user_id": f"eq.{user_id}"})
+    return {
+        "connected": False,
+        "indexing_enabled": False,
+        "deleted": True,
+        "google_revocation_confirmed": not revoke_failed,
+    }

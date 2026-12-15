@@ -1,20 +1,19 @@
-import logging
-import os
 import asyncio
 import json
+import logging
+import os
 from contextlib import asynccontextmanager
 from uuid import UUID
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from win32comext import authorization
 
 from kgp_student_assistant.agent.kitchen import create_my_agent
 from kgp_student_assistant.api.auth import require_user_id
 from kgp_student_assistant.api.chat_store import ChatStore
-from kgp_student_assistant.api.schemas import ChatRequest, ChatResponse
 from kgp_student_assistant.api.gmail import router as gmail_router
+from kgp_student_assistant.api.schemas import ChatRequest, ChatResponse
 from kgp_student_assistant.memory import (
     ContextMemoryStore,
     empty_profile,
@@ -83,7 +82,7 @@ if production_origin := os.getenv("FRONTEND_ORIGIN"):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_methods=["POST", "GET"],
+    allow_methods=["POST", "GET", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
