@@ -21,7 +21,7 @@ class _PageParser(HTMLParser):
     ignored_tags = frozenset(
         {"head", "script", "style", "nav", "header", "footer", "noscript", "form"}
     )
-    block_tags = frozenset({"p", "div", "li", "section", "h1", "h2", "h3", "h4", "br", "tr", "td"})
+    block_tags = frozenset({"p", "div", "li", "section", "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "td"})
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -43,7 +43,11 @@ class _PageParser(HTMLParser):
         if not self.hidden:
             if tag in {"main", "article"}:
                 self.in_main += 1
-            if tag in self.block_tags:
+            if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                self.text.append("\n## ")
+                if self.in_main:
+                    self.main_text.append("\n## ")
+            elif tag in self.block_tags:
                 self.handle_data("\n")
 
     def handle_endtag(self, tag):
@@ -116,4 +120,49 @@ def chunk_text(text: str, size: int = 1800, overlap: int = 250) -> list[str]:
         if end == len(text):
             break
         start = max(start + 1, end - overlap)
+    return chunks
+
+
+def chunk_by_section(
+    text: str,
+    target_tokens: int = 400,
+    overlap_tokens: int = 60,
+) -> list[tuple[str, str]]:
+    """Split text around extracted headings, then into overlapping word-sized chunks.
+
+    The crawler marks HTML headings as ``## Heading``. A rough word count is
+    used as a portable token-size estimate so this code needs no tokenizer model.
+    """
+    if target_tokens < 1 or not 0 <= overlap_tokens < target_tokens:
+        raise ValueError("Chunk size must be positive and overlap smaller than chunk size.")
+
+    sections: list[tuple[str, list[str]]] = []
+    current_title = ""
+    current_lines: list[str] = []
+    for line in text.splitlines():
+        clean = " ".join(line.split())
+        if not clean:
+            continue
+        if clean.startswith("## "):
+            if current_lines:
+                sections.append((current_title, current_lines))
+            current_title = clean[3:].strip()
+            current_lines = []
+        else:
+            current_lines.append(clean)
+    if current_lines:
+        sections.append((current_title, current_lines))
+
+    chunks: list[tuple[str, str]] = []
+    for section, lines in sections:
+        words = " ".join(lines).split()
+        start = 0
+        while start < len(words):
+            end = min(start + target_tokens, len(words))
+            content = " ".join(words[start:end]).strip()
+            if content:
+                chunks.append((section, content))
+            if end == len(words):
+                break
+            start = end - overlap_tokens
     return chunks

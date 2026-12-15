@@ -6,6 +6,7 @@ import json
 import httpx
 
 from kgp_student_assistant.knowledge.crawler import HOME_URL, WebsiteCrawler
+from kgp_student_assistant.knowledge.embedding_worker import try_process_pending_embeddings
 from kgp_student_assistant.knowledge.index import SupabaseWebsiteIndex
 
 
@@ -20,9 +21,11 @@ def refresh(args: argparse.Namespace) -> dict:
                 + "; ".join(result.errors[:3])
             )
         chunks = SupabaseWebsiteIndex(client).update(result.documents)
+        embedding_report = try_process_pending_embeddings(client)
     return {
         "sources_updated": len({document.url for document in result.documents}),
         "chunks_written": chunks,
+        "embeddings": embedding_report,
         "visited": result.visited,
         "visited_urls": result.visited_urls,
         "discovered_links": result.discovered_links,

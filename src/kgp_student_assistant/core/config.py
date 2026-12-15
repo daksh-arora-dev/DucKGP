@@ -50,5 +50,28 @@ class Settings(BaseSettings):
     # Supabase elevated backend access
     supabase_secret_key: str = ""
 
+    # Embeddings. The default endpoint is OpenAI-compatible and expects an API
+    # key; set the base URL and key for another compatible provider.
+    embedding_provider: str = "openai_compatible"
+    embedding_api_key: SecretStr | None = None
+    embedding_base_url: str = "https://api.openai.com/v1"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
+    embedding_batch_size: int = 64
+    embedding_max_retries: int = 4
+    embedding_retry_base_seconds: float = 1.0
+
+    # Website and Gmail retrieval/chunking defaults. The current pgvector
+    # migration is dimensioned for 1536; change it with this setting if needed.
+    website_candidate_top_k: int = 30
+    website_result_top_k: int = 8
+    email_candidate_top_k: int = 30
+    email_result_top_k: int = 6
+    rag_chunk_tokens: int = 400
+    rag_chunk_overlap_tokens: int = 60
+    gmail_sync_max_concurrency: int = 4
+    gmail_sync_batch_size: int = 50
+    gmail_sync_job_poll_seconds: float = 5.0
+
 
 settings = Settings()

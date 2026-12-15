@@ -1,6 +1,7 @@
 """Website passage indexing: legacy SQLite plus the shared Supabase index."""
 
 import hashlib
+import logging
 import re
 import sqlite3
 from collections import Counter
@@ -10,7 +11,10 @@ from pathlib import Path
 import httpx
 
 from kgp_student_assistant.core.config import settings
-from kgp_student_assistant.knowledge.documents import Document, chunk_text
+from kgp_student_assistant.knowledge.documents import Document, chunk_by_section, chunk_text
+from kgp_student_assistant.knowledge.embedding_client import EmbeddingClient, embedding_model_id
+
+logger = logging.getLogger(__name__)
 
 STOP_WORDS = frozenset(
     [
@@ -164,10 +168,15 @@ class SupabaseWebsiteIndex:
         """Replace chunks for each successfully extracted source."""
         grouped: dict[str, list[dict]] = {}
         for document in documents:
-            for chunk in chunk_text(document.text):
+            for section, chunk in chunk_by_section(
+                document.text,
+                target_tokens=settings.rag_chunk_tokens,
+                overlap_tokens=settings.rag_chunk_overlap_tokens,
+            ):
                 grouped.setdefault(document.url, []).append(
                     {
                         "title": document.title,
+                        "section": section,
                         "content": chunk,
                         "fetched_at": document.fetched_at,
                         "pdf_page": document.page,
@@ -182,7 +191,9 @@ class SupabaseWebsiteIndex:
                 continue
             payload_chunks = []
             for number, chunk in enumerate(chunks):
-                digest = hashlib.sha256(chunk["content"].encode("utf-8")).hexdigest()
+                digest = hashlib.sha256(
+                    f"{chunk['section']}\n{chunk['content']}".encode()
+                ).hexdigest()
                 payload_chunks.append(
                     {
                         "chunk_number": number,
@@ -205,6 +216,28 @@ class SupabaseWebsiteIndex:
             raise ValueError("Use a search query between 1 and 1000 characters.")
         if not 1 <= limit <= 10:
             raise ValueError("limit must be between 1 and 10.")
+        try:
+            vector = EmbeddingClient(self.client).embed_texts([query])[0]
+            response = self.client.post(
+                f"{self.base_url}/rpc/search_knowledge",
+                headers=self.headers,
+                json={
+                    "p_query_text": query,
+                    "p_query_embedding": vector,
+                    "p_match_count": settings.website_candidate_top_k,
+                    "p_embedding_model": embedding_model_id(),
+                },
+            )
+            response.raise_for_status()
+            rows = response.json()
+            if rows:
+                return self._format_results(rows, limit)
+        except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+            # Keep keyword retrieval available when embeddings are unconfigured or down.
+            logger.info("Hybrid website search unavailable; using keyword search (%s)", type(exc).__name__)
+        return self._keyword_search(query, limit)
+
+    def _keyword_search(self, query: str, limit: int) -> dict:
         terms = list(
             dict.fromkeys(
                 word
@@ -236,6 +269,10 @@ class SupabaseWebsiteIndex:
             if not existence.json():
                 return {"status": "not_indexed", "results": []}
 
+        return self._format_results(rows, limit)
+
+    @staticmethod
+    def _format_results(rows: list[dict], limit: int) -> dict:
         results = []
         per_source = Counter()
         for row in rows:
@@ -248,6 +285,7 @@ class SupabaseWebsiteIndex:
                 {
                     "citation_id": f"iitkgp-{row['chunk_id']}",
                     "title": row["title"],
+                    "section": row.get("section", ""),
                     "url": source_url + (f"#page={page}" if page else ""),
                     "text": row["content"],
                     "fetched_at": row["fetched_at"],

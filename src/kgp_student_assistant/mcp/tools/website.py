@@ -6,27 +6,29 @@ from functools import partial
 
 import httpx
 
+from kgp_student_assistant.core.config import settings
 from kgp_student_assistant.knowledge.index import SupabaseWebsiteIndex
 
 logger = logging.getLogger(__name__)
 
 
-async def search_iitkgp_website(query: str, limit: int = 5) -> dict:
+async def search_iitkgp_website(query: str, limit: int = settings.website_result_top_k) -> dict:
     """Search the stored IIT KGP website index for official institute information.
 
     Choose this tool for questions whose answer should come from public
     ``iitkgp.ac.in`` pages or text-based PDFs, including admissions, academic
     programmes, calendars, fees, facilities, policies, notices, and institute
     contacts. Prefer a specific query with the key subject, programme, year, or
-    policy name. This searches passages already fetched and indexed in Supabase;
-    it does not browse the live web or guarantee that every IIT KGP page has been
+    policy name. This combines semantic similarity with keyword matching over
+    passages already fetched and indexed in Supabase. If embeddings are missing
+    or unavailable, it falls back to keyword-only search. It does not browse the live web or guarantee that every IIT KGP page has been
     indexed. It is not a substitute for a student's private ERP/account data.
 
     Args:
         query: Search words describing the requested IIT KGP information. Use
             concrete names and terms from the question; avoid sending a very broad
             question when a few precise keywords will work.
-        limit: Desired number of passages, from 1 to 10 (default 5). Each source
+        limit: Desired number of passages, from 1 to 10 (default 8). Each source
             contributes at most two passages.
 
     Returns:

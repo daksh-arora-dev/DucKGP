@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 
 from kgp_student_assistant.knowledge.crawler import HOME_URL, WebsiteCrawler
+from kgp_student_assistant.knowledge.embedding_worker import try_process_pending_embeddings
 from kgp_student_assistant.knowledge.index import SupabaseWebsiteIndex
-
 
 MAX_BATCHES = 100
 MAX_PAGES_PER_BATCH = 100
@@ -50,6 +50,7 @@ def main() -> None:
                 chunks_written = SupabaseWebsiteIndex(client).update(
                     result.documents
                 )
+            embedding_report = try_process_pending_embeddings(client)
 
             report = {
                 "batch": batch_number,
@@ -63,6 +64,7 @@ def main() -> None:
                 "skipped": result.skipped,
                 "errors": result.errors,
                 "chunks_written": chunks_written,
+                "embeddings": embedding_report,
             }
             save_report(report)
 
