@@ -8,7 +8,7 @@ from langchain_groq import ChatGroq
 from kgp_student_assistant.core.config import settings
 
 
-def get_llm() -> ChatGroq:
+def get_llm(model: str | None = None) -> ChatGroq:
 
     if (
         settings.llm_api_key is None
@@ -19,7 +19,7 @@ def get_llm() -> ChatGroq:
         )
 
     llm = ChatGroq(
-        model=settings.llm_model,
+        model=model or settings.llm_model,
         api_key=settings.llm_api_key.get_secret_value(),
         reasoning_format="hidden",
         max_retries=2,

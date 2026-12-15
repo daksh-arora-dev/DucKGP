@@ -42,13 +42,14 @@ class ChatStore:
             "GET", "conversations", params={"select": "id", "id": f"eq.{conversation_id}"}
         )
         if rows:
-            return
+            return False
         title = " ".join(message.split())[:34] or "New conversation"
         await self._request(
             "POST",
             "conversations",
             json={"id": conversation_id, "user_id": user_id, "title": title},
         )
+        return True
 
     async def recent_messages(self, conversation_id: str) -> list[dict]:
         rows = await self._request(

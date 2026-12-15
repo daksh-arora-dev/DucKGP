@@ -12,6 +12,15 @@ class Settings(BaseSettings):
     # LLM Configuration
     llm_api_key: SecretStr | None = None
     llm_model: str = "openai/gpt-oss-120b"
+    context_updater_model: str | None = None
+
+    # Conversation memory limits
+    short_max_chars: int = 2000
+    profile_max_chars: int = 1500
+    archive_inject_max_chars: int = 2000
+    archive_store_max_chars: int = 12000
+    entry_max_chars: int = 300
+    max_ops_per_turn: int = 4
 
     # MCP Configuration
     mcp_url: str = "http://127.0.0.1:8001/mcp"

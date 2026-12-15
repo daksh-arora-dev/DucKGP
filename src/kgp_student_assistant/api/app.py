@@ -1,10 +1,12 @@
 import logging
 import os
+import asyncio
+import json
 from contextlib import asynccontextmanager
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from win32comext import authorization
 
@@ -13,8 +15,58 @@ from kgp_student_assistant.api.auth import require_user_id
 from kgp_student_assistant.api.chat_store import ChatStore
 from kgp_student_assistant.api.schemas import ChatRequest, ChatResponse
 from kgp_student_assistant.api.gmail import router as gmail_router
+from kgp_student_assistant.memory import (
+    ContextMemoryStore,
+    empty_profile,
+    load_model_context,
+    update_memory_after_turn,
+)
 
 logger = logging.getLogger(__name__)
+conversation_locks: dict[str, asyncio.Lock] = {}
+pending_memory_updates: dict[str, asyncio.Future[None]] = {}
+
+
+def _conversation_lock(conversation_id: str) -> asyncio.Lock:
+    return conversation_locks.setdefault(conversation_id, asyncio.Lock())
+
+
+async def _run_memory_update(
+    done: asyncio.Future[None],
+    user_id: str,
+    conversation_id: str,
+    previous_short: dict | None,
+    long_snapshot: dict,
+    relevant_archive: list[dict],
+    user_message: str,
+    assistant_reply: str,
+) -> None:
+    try:
+        await update_memory_after_turn(
+            user_id,
+            conversation_id,
+            previous_short,
+            long_snapshot,
+            relevant_archive,
+            user_message,
+            assistant_reply,
+        )
+    except Exception:
+        logger.exception("Conversation memory update failed for conversation %s", conversation_id)
+    finally:
+        if not done.done():
+            done.set_result(None)
+        if pending_memory_updates.get(conversation_id) is done:
+            pending_memory_updates.pop(conversation_id, None)
+
+
+async def _run_compaction(user_id: str, closed_session: dict | None) -> None:
+    try:
+        from kgp_student_assistant.memory import compact_user_memory
+
+        await compact_user_memory(user_id, closed_session)
+    except Exception:
+        logger.exception("Long-term memory compaction failed for user %s", user_id)
 
 
 @asynccontextmanager
@@ -45,6 +97,7 @@ async def health():
 async def chat(
     payload: ChatRequest,
     http_request: Request,
+    background_tasks: BackgroundTasks,
     user_id: str = Depends(require_user_id)
 ):
     try:
@@ -67,31 +120,66 @@ async def chat(
             detail="Missing access token"
         )
 
-    agent = await create_my_agent(access_token)
-
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            store = ChatStore(client, access_token)
-            await store.verify_profile(user_id)
-            await store.ensure_conversation(conversation_id, user_id, payload.message)
-            history = await store.recent_messages(conversation_id)
-            await store.save_message(conversation_id, "user", payload.message)
+        async with _conversation_lock(conversation_id):
+            previous_update = pending_memory_updates.get(conversation_id)
+            if previous_update is not None and not previous_update.done():
+                await previous_update
 
-            response = await agent.ainvoke(
-            {
-                "messages": history[-6:] + [
-                    {
-                        "role": "user",
-                        "content": payload.message
+            agent = await create_my_agent(access_token)
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                store = ChatStore(client, access_token)
+                await store.verify_profile(user_id)
+                is_new_conversation = await store.ensure_conversation(
+                    conversation_id, user_id, payload.message
+                )
+                try:
+                    memory_store = ContextMemoryStore(client)
+                    if is_new_conversation:
+                        try:
+                            closed_session = await memory_store.previous_session(user_id, conversation_id)
+                            if closed_session:
+                                background_tasks.add_task(_run_compaction, user_id, closed_session)
+                        except Exception:
+                            logger.exception("Could not load previous session for memory compaction")
+                    model_input, long_snapshot, relevant_archive = await load_model_context(
+                        memory_store, user_id, conversation_id, payload.message
+                    )
+                    previous_short = model_input["context"]["session"]
+                except Exception:
+                    # Memory is optional for chat availability; fall back to empty context.
+                    logger.exception("Could not load assistant memory; using empty context")
+                    model_input = {
+                        "context": {"profile": empty_profile(), "relevant_memory": [], "session": None},
+                        "current_message": payload.message,
                     }
-                ]
-            }
-        )
+                    long_snapshot = {"version": 0, "profile": empty_profile(), "archive": []}
+                    relevant_archive = []
+                    previous_short = None
 
-            reply = str(response["messages"][-1].content)
-            await store.save_message(conversation_id, "assistant", reply)
-            await store.touch_conversation(conversation_id)
-            return ChatResponse(reply=reply)
+                await store.save_message(conversation_id, "user", payload.message)
+                response = await agent.ainvoke(
+                    {"messages": [{"role": "user", "content": json.dumps(model_input, ensure_ascii=False)}]}
+                )
+
+                reply = str(response["messages"][-1].content)
+                await store.save_message(conversation_id, "assistant", reply)
+                await store.touch_conversation(conversation_id)
+
+                done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+                pending_memory_updates[conversation_id] = done
+                background_tasks.add_task(
+                    _run_memory_update,
+                    done,
+                    user_id,
+                    conversation_id,
+                    previous_short,
+                    long_snapshot,
+                    relevant_archive,
+                    payload.message,
+                    reply,
+                )
+                return ChatResponse(reply=reply)
     except HTTPException:
         raise
     except Exception as exc:
