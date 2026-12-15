@@ -169,7 +169,16 @@ async def gmail_api_get(
         except httpx.RequestError as exc:
             if attempt >= settings.gmail_api_max_retries:
                 raise GmailApiError(0, retryable=True) from exc
-            await asyncio.sleep(settings.gmail_api_retry_base_seconds * min(2**attempt, 60))
+            delay_seconds = settings.gmail_api_retry_base_seconds * min(2**attempt, 60)
+            logger.warning(
+                "Gmail API connection failed; retrying",
+                extra={
+                    "attempt": attempt + 1,
+                    "delay_seconds": delay_seconds,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            await asyncio.sleep(delay_seconds)
             continue
         if response.status_code == 404:
             raise GmailApiError(404)
@@ -194,10 +203,19 @@ async def gmail_api_get(
             retry_after = float(response.headers.get("Retry-After", "0"))
         except ValueError:
             retry_after = 0
-        await asyncio.sleep(max(
+        delay_seconds = max(
             retry_after,
             settings.gmail_api_retry_base_seconds * min(2**attempt, 60),
-        ))
+        )
+        logger.warning(
+            "Gmail API quota/server response; retrying",
+            extra={
+                "http_status": response.status_code,
+                "attempt": attempt + 1,
+                "delay_seconds": delay_seconds,
+            },
+        )
+        await asyncio.sleep(delay_seconds)
     raise GmailApiError(0, retryable=True)
 
 
@@ -262,6 +280,7 @@ async def _index_messages(
 async def _embed_pending_user_mail(user_id: str, job_id: str) -> int:
     """Embed pending chunks for this user, with explicit user id on every RPC."""
     saved = 0
+    started = time.monotonic()
     for _ in range(1000):
         rows = await admin_db(
             "POST", "rpc/get_email_chunks_to_embed",
@@ -289,10 +308,19 @@ async def _embed_pending_user_mail(user_id: str, job_id: str) -> int:
             }
             for row, vector in zip(rows, vectors, strict=True)
         ]
-        saved += int(await admin_db(
+        batch_saved = int(await admin_db(
             "POST", "rpc/save_email_chunk_embeddings",
             payload={"p_user_id": user_id, "p_items": items},
         ))
+        saved += batch_saved
+        logger.info(
+            "Gmail embedding batch completed",
+            extra={
+                "batch_size": len(rows),
+                "chunks_saved": batch_saved,
+                "duration_seconds": round(time.monotonic() - started, 3),
+            },
+        )
         await _patch_job(job_id, {"locked_at": datetime.now(UTC).isoformat()})
     return saved
 

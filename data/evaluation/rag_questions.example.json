@@ -1,0 +1,18 @@
+{
+  "website": [
+    {
+      "query": "Example: What is IIT Kharagpur's official tagline?",
+      "expected_sources": [
+        "https://www.iitkgp.ac.in/"
+      ]
+    }
+  ],
+  "email": [
+    {
+      "query": "Example: Find the email about my course exam timetable.",
+      "expected_sources": [
+        "REPLACE_WITH_A_GMAIL_MESSAGE_ID"
+      ]
+    }
+  ]
+}

@@ -5,7 +5,6 @@ from io import BytesIO
 import httpx
 import pytest
 
-from kgp_student_assistant.core.config import settings
 from kgp_student_assistant.knowledge import crawler
 from kgp_student_assistant.knowledge.crawler import HOME_URL, WebsiteCrawler, official_url
 from kgp_student_assistant.knowledge.documents import (
@@ -15,9 +14,67 @@ from kgp_student_assistant.knowledge.documents import (
     extract_pdf,
 )
 from kgp_student_assistant.knowledge.index import WebsiteIndex
+from kgp_student_assistant.mcp.tools import website as website_tool
 from kgp_student_assistant.mcp.tools.website import search_iitkgp_website
 
 FETCHED_AT = "2026-12-04T12:00:00+00:00"
+
+
+class FakeCrawlState:
+    """In-memory stand-in for the shared Supabase queue in crawler unit tests."""
+
+    def __init__(self, _client):
+        self.pages = {}
+        self.links = set()
+
+    def start_run(self, _seeds, _max_pages, _max_depth):
+        return "00000000-0000-0000-0000-000000000001"
+
+    def schedule_due_pages(self, _hours):
+        return None
+
+    def enqueue_urls(self, urls):
+        for url, depth in urls:
+            self.pages.setdefault(url, {
+                "url": url, "depth": depth, "attempts": 0, "status": "pending"
+            })
+
+    def pending_pages(self, limit):
+        return [page.copy() for page in self.pages.values() if page["status"] == "pending"][:limit]
+
+    def set_page(self, url, values):
+        self.pages[url].update(values)
+
+    def record_links(self, source, targets, depth, _run_id):
+        discovered = []
+        for target in targets:
+            edge = (source, target)
+            if target == source or edge in self.links:
+                continue
+            self.links.add(edge)
+            discovered.append({"from": source, "to": target})
+        self.enqueue_urls([(target, depth) for target in targets])
+        return discovered
+
+    def pending_snapshot(self):
+        urls = [url for url, page in self.pages.items() if page["status"] == "pending"]
+        return urls, len(urls)
+
+    def finish_run(self, *_args, **_kwargs):
+        return None
+
+
+@pytest.fixture(autouse=True)
+def use_fake_crawl_state(monkeypatch):
+    states = {}
+
+    def state_for(client):
+        key = id(client)
+        if key not in states:
+            states[key] = FakeCrawlState(client)
+        return states[key]
+
+    monkeypatch.setattr(crawler, "SupabaseCrawlState", state_for)
 
 
 @pytest.mark.parametrize(
@@ -149,14 +206,16 @@ def test_crawl_to_index_search(tmp_path):
         pytest.fail(f"Unexpected network request: {request.url}")
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        result = WebsiteCrawler(client, delay=0).crawl([HOME_URL])
-    assert len(result.documents) == 2
-    assert len(result.errors) == 2
+        first_batch = WebsiteCrawler(client, delay=0).crawl([HOME_URL])
+        second_batch = WebsiteCrawler(client, delay=0).crawl([HOME_URL])
+    documents = first_batch.documents + second_batch.documents
+    assert len(documents) == 2
+    assert len(second_batch.errors) == 2
     assert requested.count(HOME_URL + "rules") == 1
     assert not any("evil.example" in url or url.endswith("/private") for url in requested)
 
     path = tmp_path / "knowledge.sqlite3"
-    WebsiteIndex(path).update(result.documents)
+    WebsiteIndex(path).update(documents)
     response = WebsiteIndex(path).search("attendance policy")
     assert response["status"] == "ok"
     assert response["results"][0]["url"] == HOME_URL + "rules"
@@ -209,21 +268,23 @@ def test_oversized_response_is_not_indexed(monkeypatch):
     assert "15 MB" in result.errors[0]
 
 
-async def test_mcp_reports_unavailable_index(tmp_path, monkeypatch):
-    path = tmp_path / "knowledge.sqlite3"
-    monkeypatch.setattr(settings, "rag_index_path", path)
+async def test_mcp_reports_index_status(monkeypatch):
+    def fake_search(query, _limit):
+        if not query.strip():
+            raise ValueError("empty query")
+        if query == "admissions":
+            return {"status": "not_indexed", "results": []}
+        if query == "offline":
+            raise RuntimeError("mock offline search")
+        return {"status": "ok", "results": [{"url": HOME_URL}]}
+
+    monkeypatch.setattr(website_tool, "_search", fake_search)
     assert (await search_iitkgp_website("admissions"))["status"] == "not_indexed"
     assert (await search_iitkgp_website(""))["status"] == "invalid_query"
-    WebsiteIndex(path).update(
-        [
-            Document(HOME_URL, "Admissions", "Undergraduate admissions.", FETCHED_AT),
-        ]
-    )
-    result = await search_iitkgp_website("admissions")
+    result = await search_iitkgp_website("results")
     assert result["status"] == "ok"
     assert result["results"][0]["url"] == HOME_URL
-    path.write_text("broken database")
-    assert (await search_iitkgp_website("admissions"))["status"] == "unavailable"
+    assert (await search_iitkgp_website("offline"))["status"] == "unavailable"
 
 
 def test_pdf_page_provenance():

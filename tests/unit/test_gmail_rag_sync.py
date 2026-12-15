@@ -217,3 +217,9 @@ def test_gmail_migration_has_user_id_rls_and_service_only_functions():
     assert "where e.user_id = p_user_id" in migration
     assert "for update skip locked" in migration
     assert "on delete cascade" in migration
+
+    scope_migration = Path(
+        "src/kgp_student_assistant/supabase/migrations/20261217130000_gmail_scope_reindex.sql"
+    ).read_text(encoding="utf-8").lower()
+    assert "delete from public.email_chunks where user_id = p_user_id" in scope_migration
+    assert "gmail_connections c" in scope_migration

@@ -4,6 +4,7 @@ import hashlib
 import logging
 import re
 import sqlite3
+import time
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
@@ -218,6 +219,7 @@ class SupabaseWebsiteIndex:
             raise ValueError("Use a search query between 1 and 1000 characters.")
         if not 1 <= limit <= 10:
             raise ValueError("limit must be between 1 and 10.")
+        started = time.monotonic()
         try:
             vector = EmbeddingClient(self.client).embed_texts([query])[0]
             response = self.client.post(
@@ -233,11 +235,27 @@ class SupabaseWebsiteIndex:
             response.raise_for_status()
             rows = response.json()
             if rows:
-                return self._format_results(rows, limit, query)
+                result = self._format_results(rows, limit, query)
+                self._log_search(query, started, result)
+                return result
         except (ValueError, RuntimeError, httpx.HTTPError) as exc:
             # Keep keyword retrieval available when embeddings are unconfigured or down.
             logger.info("Hybrid website search unavailable; using keyword search (%s)", type(exc).__name__)
-        return self._keyword_search(query, limit)
+        result = self._keyword_search(query, limit)
+        self._log_search(query, started, result)
+        return result
+
+    @staticmethod
+    def _log_search(query: str, started: float, result: dict) -> None:
+        del query
+        logger.info(
+            "Website hybrid search completed",
+            extra={
+                "result_count": len(result.get("results", [])),
+                "status": result.get("status", "unknown"),
+                "duration_seconds": round(time.monotonic() - started, 3),
+            },
+        )
 
     def _keyword_search(self, query: str, limit: int) -> dict:
         terms = list(
