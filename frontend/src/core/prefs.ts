@@ -23,8 +23,6 @@ export interface Prefs {
   chatWidth: ChatWidth;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
-  contextPanel: boolean;
-  focusMode: boolean;
   audio: AudioPrefs;
 }
 
@@ -40,8 +38,6 @@ export const DEFAULT_PREFS: Prefs = {
   chatWidth: 'medium',
   sidebarWidth: 280,
   sidebarCollapsed: false,
-  contextPanel: false,
-  focusMode: false,
   audio: { master: false, click: false, notify: false, mascot: false, music: false, sfxVolume: 0.5, musicVolume: 0.3 },
 };
 
@@ -65,8 +61,6 @@ export function sanitizePrefs(raw: unknown): Prefs {
     chatWidth: oneOf(r.chatWidth, ['narrow', 'medium', 'wide'] as const, d.chatWidth),
     sidebarWidth: clamp(r.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, d.sidebarWidth),
     sidebarCollapsed: bool(r.sidebarCollapsed, d.sidebarCollapsed),
-    contextPanel: bool(r.contextPanel, d.contextPanel),
-    focusMode: bool(r.focusMode, d.focusMode),
     audio: {
       master: bool(a.master, false),
       click: bool(a.click, false),

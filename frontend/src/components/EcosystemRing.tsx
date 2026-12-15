@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { animate, motion, useMotionValue, useTransform } from 'motion/react';
 import { CheckCircle2, Link2, Loader2 } from 'lucide-react';
-import { connectable, planned, type ConnState, type IntegrationDef } from '../core/integrations';
+import { connectable, type ConnState, type IntegrationDef } from '../core/integrations';
 import { useIntegrations } from '../core/IntegrationsProvider';
 import { useMotionScale, spring } from '../core/motion';
 
@@ -34,12 +34,10 @@ export default function EcosystemRing({ compact = false, onOpenIntegration }: { 
   }, [summary.fraction, scale, pct, shown]);
 
   const size = compact ? 150 : 240;
-  const plannedCount = planned(defs).length;
   return (
     <div className={`eco ${compact ? 'compact' : ''}`}>
       <div className="eco-ring" style={{ width: size, height: size }}>
         <svg viewBox="0 0 220 220" role="img" aria-label={`${summary.connected} of ${summary.total} available integrations connected`}>
-          <circle cx="110" cy="110" r="106" className="eco-planned" strokeDasharray="1.5 7" />
           {list.length === 0 && <circle cx="110" cy="110" r={R} className="eco-track" />}
           {list.map((d, i) => {
             const a = arcs[i];
@@ -67,7 +65,7 @@ export default function EcosystemRing({ compact = false, onOpenIntegration }: { 
       {!compact && (
         <div className="eco-detail">
           <p className="eco-legend">
-            <strong>{summary.connected}</strong> connected · <strong>{summary.total - summary.connected}</strong> available · <span title="Not implemented yet; not counted">{plannedCount} planned</span>
+            <strong>{summary.connected}</strong> connected · <strong>{summary.total - summary.connected}</strong> available
           </p>
           {sel ? (() => {
             const st = states[sel.id];

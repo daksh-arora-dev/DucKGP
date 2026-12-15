@@ -17,14 +17,13 @@ export default function IntegrationsPanel({ onPrompt, onView, focusId }: Props) 
   const card = (d: IntegrationDef) => {
     const st = states[d.id];
     const Icon = d.icon;
-    const planned = d.availability === 'planned';
     const connected = st?.status === 'connected';
     const isOpen = open === d.id;
-    const badge = planned ? ['planned', 'Planned'] : d.kind === 'account'
+    const badge = d.kind === 'account'
       ? connected ? ['connected', 'Connected'] : st?.status === 'checking' ? ['checking', 'Checking…'] : st?.status === 'error' ? ['error', 'Status unavailable'] : ['disconnected', 'Not connected']
       : ['builtin', KIND_LABEL[d.kind]];
     return (
-      <motion.div key={d.id} layout transition={spring} className={`int-card ${planned ? 'is-planned' : ''}`}>
+      <motion.div key={d.id} layout transition={spring} className="int-card">
         <button type="button" className="int-head" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : d.id)}>
           <span className="int-icon"><Icon size={18} /></span>
           <span className="int-title"><strong>{d.name}</strong><small>{d.description}</small></span>
@@ -41,23 +40,21 @@ export default function IntegrationsPanel({ onPrompt, onView, focusId }: Props) 
                 {d.tools && <p className="meta"><b>Tools</b> {d.tools.map((t) => <code key={t}>{t}</code>)}</p>}
                 {d.permissions && <div className="meta"><b><Lock size={12} /> Permissions</b><ul>{d.permissions.map((p) => <li key={p}>{p}</li>)}</ul></div>}
                 {d.setup && !connected && <div className="meta"><b>Setup</b><ul>{d.setup.map((p) => <li key={p}>{p}</li>)}</ul></div>}
-                {planned ? <p className="muted">Not implemented yet — there is no backend tool for this, so nothing here is operational.</p> : (
-                  <div className="row gap wrap">
-                    {d.connection && (connected
-                      ? <button type="button" className="btn ghost" disabled={st?.busy} onClick={() => { void disconnect(d.id); }}>{st?.busy && <Loader2 className="spin" size={14} />} Disconnect</button>
-                      : <button type="button" className="btn primary" disabled={st?.busy || st?.status === 'checking'} onClick={() => { void connect(d.id); }}>{st?.busy && <Loader2 className="spin" size={14} />} Connect {d.name}</button>)}
-                    {d.connection && <button type="button" className="btn ghost" onClick={() => { void refresh(d.id); }}><RefreshCw size={14} /> Recheck</button>}
-                    {d.actions.map((a) => {
-                      const blocked = a.needsConnection && !connected;
-                      return (
-                        <button key={a.id} type="button" className="btn ghost" disabled={blocked} title={blocked ? `Connect ${d.name} first` : undefined}
-                          onClick={() => { if (a.view) onView(a.view); else if (a.prompt) onPrompt(a.prompt); }}>
-                          <MessageSquarePlus size={14} /> {a.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <div className="row gap wrap">
+                  {d.connection && (connected
+                    ? <button type="button" className="btn ghost" disabled={st?.busy} onClick={() => { void disconnect(d.id); }}>{st?.busy && <Loader2 className="spin" size={14} />} Disconnect</button>
+                    : <button type="button" className="btn primary" disabled={st?.busy || st?.status === 'checking'} onClick={() => { void connect(d.id); }}>{st?.busy && <Loader2 className="spin" size={14} />} Connect {d.name}</button>)}
+                  {d.connection && <button type="button" className="btn ghost" onClick={() => { void refresh(d.id); }}><RefreshCw size={14} /> Recheck</button>}
+                  {d.actions.map((a) => {
+                    const blocked = a.needsConnection && !connected;
+                    return (
+                      <button key={a.id} type="button" className="btn ghost" disabled={blocked} title={blocked ? `Connect ${d.name} first` : undefined}
+                        onClick={() => { if (a.view) onView(a.view); else if (a.prompt) onPrompt(a.prompt); }}>
+                        <MessageSquarePlus size={14} /> {a.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </motion.div>
           )}
@@ -70,7 +67,7 @@ export default function IntegrationsPanel({ onPrompt, onView, focusId }: Props) 
     <div className="integrations">
       <EcosystemRing onOpenIntegration={(id) => setOpen(id)} />
       {CATEGORIES.map((cat) => {
-        const items = defs.filter((d) => d.category === cat);
+        const items = defs.filter((d) => d.availability !== 'planned' && d.category === cat);
         if (!items.length) return null;
         return <section key={cat}><h3 className="group-title">{cat}</h3><div className="int-list">{items.map(card)}</div></section>;
       })}

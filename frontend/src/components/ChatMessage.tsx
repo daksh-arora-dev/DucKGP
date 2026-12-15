@@ -11,8 +11,6 @@ interface Props {
   message: Msg;
   readOnly?: boolean;
   isLastAssistant?: boolean;
-  canDelete?: boolean;
-  deleteHint?: string;
   onRegenerate?: () => void;
   onRetry?: () => void;
   onEdit?: (text: string) => void;
@@ -21,7 +19,7 @@ interface Props {
 
 const COLLAPSE_AT = 520; // px
 
-export default memo(function ChatMessage({ message, readOnly, isLastAssistant, canDelete, deleteHint, onRegenerate, onRetry, onEdit, onDelete }: Props) {
+export default memo(function ChatMessage({ message, readOnly, isLastAssistant, onRegenerate, onRetry, onEdit, onDelete }: Props) {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [tall, setTall] = useState(false);
@@ -69,9 +67,9 @@ export default memo(function ChatMessage({ message, readOnly, isLastAssistant, c
           <div className="msg-actions" role="toolbar" aria-label="Message actions">
             <button type="button" onClick={() => { void copy(); }} aria-label="Copy message">{copied ? <Check size={14} /> : <Copy size={14} />}<span>{copied ? 'Copied' : 'Copy'}</span></button>
             {message.error && onRetry && <button type="button" onClick={onRetry}><RotateCcw size={14} /><span>Retry</span></button>}
-            {isAssistant && !message.error && isLastAssistant && onRegenerate && <button type="button" onClick={onRegenerate} title="Asks again; the new answer is added below"><RefreshCw size={14} /><span>Ask again</span></button>}
-            {!isAssistant && onEdit && <button type="button" onClick={() => onEdit(message.content)} title="Copies into the composer; it is sent as a new message"><Pencil size={14} /><span>Edit &amp; resend</span></button>}
-            {onDelete && <button type="button" className="danger-hover" onClick={onDelete} disabled={!canDelete} title={canDelete ? 'Delete message' : deleteHint}><Trash2 size={14} /><span>Delete</span></button>}
+            {isAssistant && !message.error && isLastAssistant && onRegenerate && <button type="button" onClick={onRegenerate}><RefreshCw size={14} /><span>Ask again</span></button>}
+            {!isAssistant && onEdit && <button type="button" onClick={() => onEdit(message.content)}><Pencil size={14} /><span>Edit</span></button>}
+            {onDelete && <button type="button" className="danger-hover" onClick={onDelete}><Trash2 size={14} /><span>Delete</span></button>}
           </div>
         )}
       </div>

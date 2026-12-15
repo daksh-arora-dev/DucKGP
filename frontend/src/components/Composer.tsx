@@ -5,6 +5,7 @@ import { spring, springBouncy } from '../core/motion';
 import { MAX_MESSAGE } from '../lib/useChat';
 
 interface Props {
+  centered?: boolean;
   conversationId: string;
   onSend: (message: string) => void;
   onStop: () => void;
@@ -16,7 +17,7 @@ interface Props {
 
 const drafts = new Map<string, string>(); // typed-but-unsent text survives switching chats
 
-export default function Composer({ conversationId, onSend, onStop, busy, disabled, focusRef, injected }: Props) {
+export default function Composer({ centered = false, conversationId, onSend, onStop, busy, disabled, focusRef, injected }: Props) {
   const [value, setValue] = useState(drafts.get(conversationId) ?? '');
   const inner = useRef<HTMLTextAreaElement | null>(null);
   const lastNonce = useRef(0);
@@ -44,25 +45,23 @@ export default function Composer({ conversationId, onSend, onStop, busy, disable
   }
 
   return (
-    <div className="composer-dock">
+    <motion.div className={`composer-dock ${centered ? 'is-centered' : ''}`} layout="position" transition={spring}>
       <motion.div className={`composer ${busy ? 'is-busy' : ''}`} layout transition={spring}>
         <textarea ref={(n) => { inner.current = n; focusRef.current = n; }} rows={1} value={value} onChange={(e) => update(e.target.value)} onKeyDown={onKeyDown}
-          placeholder="Ask me anything, KGPian…" aria-label="Message DucKGP" enterKeyHint="send" />
+          placeholder="Ask DucKGP…" aria-label="Message DucKGP" enterKeyHint="send" />
         <div className="composer-row">
-          <span className="composer-hint"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline{busy && <> · <kbd>Esc</kbd> stop</>}</span>
           {value.length > MAX_MESSAGE * 0.8 && <span className={`counter ${over ? 'over' : ''}`}>{value.length}/{MAX_MESSAGE}</span>}
           <AnimatePresence mode="wait" initial={false}>
             {busy ? (
-              <motion.button key="stop" type="button" className="send stop" onClick={onStop} aria-label="Stop waiting for the response" title="Stop waiting (the server may still finish)"
+              <motion.button key="stop" type="button" className="send stop" onClick={onStop} aria-label="Stop response"
                 initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={springBouncy} whileTap={{ scale: 0.9 }}><Square size={14} fill="currentColor" /></motion.button>
             ) : (
-              <motion.button key="send" type="button" className="send" disabled={!canSend} onClick={submit} aria-label="Send message" title={over ? `Messages are limited to ${MAX_MESSAGE} characters` : 'Send'}
+              <motion.button key="send" type="button" className="send" disabled={!canSend} onClick={submit} aria-label="Send message"
                 initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={springBouncy} whileHover={canSend ? { scale: 1.08 } : undefined} whileTap={canSend ? { scale: 0.88, rotate: -8 } : undefined}><ArrowUp size={18} strokeWidth={2.6} /></motion.button>
             )}
           </AnimatePresence>
         </div>
       </motion.div>
-      <p className="composer-foot">DucKGP can make mistakes. Check important information.</p>
-    </div>
+    </motion.div>
   );
 }

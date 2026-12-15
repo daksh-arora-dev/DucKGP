@@ -2,7 +2,6 @@ import { motion, type MotionValue } from 'motion/react';
 
 interface DuckMarkProps {
   size?: number;
-  animated?: boolean;
   className?: string;
   /** Optional eye offsets (SVG units) so the pupil can follow the pointer. */
   eyeX?: MotionValue<number>;
@@ -12,9 +11,9 @@ interface DuckMarkProps {
 }
 
 /** The original mascot artwork, unchanged, with optional pupil tracking. */
-export default function DuckMark({ size = 46, animated = false, className = '', eyeX, eyeY, brow = 0 }: DuckMarkProps) {
+export default function DuckMark({ size = 46, className = '', eyeX, eyeY, brow = 0 }: DuckMarkProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 140 140" className={`${animated ? 'duck-float' : ''} ${className}`} fill="none" role="img" aria-label="DucKGP duck mascot">
+    <svg width={size} height={size} viewBox="0 0 140 140" className={className} fill="none" role="img" aria-label="DucKGP duck mascot">
       <ellipse cx="71" cy="120" rx="45" ry="7" fill="#f9dd6d" opacity=".10" />
       <path d="M35 48 28 33l16 6 6-18 9 18" fill="#FFDF71" stroke="#17212d" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M91 39c20 10 31 32 26 54-6 27-28 38-55 34-31-5-46-23-44-49 1-26 15-43 36-48 15-4 28-1 37 9Z" fill="#FFE779" stroke="#17212d" strokeWidth="5" strokeLinejoin="round" />

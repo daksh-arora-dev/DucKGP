@@ -14,7 +14,7 @@ interface Props {
   collapsed: boolean; width: number; mobile: boolean; mobileOpen: boolean; name?: string; email?: string;
   onNew: () => void; onSelect: (id: string) => void; onRename: (id: string, t: string) => void;
   onPin: (id: string) => void; onArchive: (id: string) => void; onShare: (id: string) => void; onDelete: (id: string) => void;
-  onNav: (v: NavView) => void; onSettings: () => void; onSearch: () => void;
+  onNav: (v: NavView) => void; onSettings: () => void;
   onResize: (w: number) => void; onToggleCollapse: () => void; onCloseMobile: () => void;
 }
 
@@ -71,7 +71,7 @@ export default function Sidebar(p: Props) {
         <input className="rename-input" autoFocus value={draft} maxLength={80} aria-label="Rename conversation" onChange={(e) => setDraft(e.target.value)} onBlur={commitRename}
           onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null); }} />
       ) : (
-        <button type="button" className="chat-btn" onClick={() => p.onSelect(c.id)} onDoubleClick={() => { setRenaming(c.id); setDraft(c.title); }} title={c.title}>
+        <button type="button" className="chat-btn" onClick={() => p.onSelect(c.id)} onDoubleClick={() => { setRenaming(c.id); setDraft(c.title); }}>
           {c.pinnedAt ? <Pin size={13} className="pin-ico" /> : <MessageCircle size={14} />}<span>{c.title}</span>
         </button>
       )}
@@ -81,7 +81,6 @@ export default function Sidebar(p: Props) {
   );
 
   const menuConv = menu ? p.conversations.find((c) => c.id === menu.id) : null;
-  const organizeHint = p.caps.organize ? undefined : 'Needs migration 02';
   const body = (
     <>
       <div className="brand">
@@ -94,12 +93,11 @@ export default function Sidebar(p: Props) {
       {rail && <button type="button" className="icon-btn rail-btn" aria-label="Expand sidebar" title="Expand sidebar (Ctrl+B)" onClick={p.onToggleCollapse}><PanelLeftOpen size={18} /></button>}
       <motion.button type="button" className={`new-chat ${rail ? 'rail' : ''}`} onClick={p.onNew} whileHover={{ y: -2 }} whileTap={{ scale: 0.97 }} transition={spring} aria-label="New chat" title="New chat (Ctrl+Shift+O)"><Plus size={18} />{!rail && <span>New chat</span>}</motion.button>
       <nav className="side-nav" aria-label="Workspace">
-        <button type="button" className={p.view === 'library' ? 'active' : ''} onClick={() => p.onNav('library')} title="My library" aria-label="My library"><BookOpen size={17} />{!rail && <span>My library</span>}</button>
-        <button type="button" onClick={p.onSearch} title="Search & commands (Ctrl+K)" aria-label="Search and commands"><Search size={17} />{!rail && <><span>Search &amp; commands</span><kbd>⌘K</kbd></>}</button>
+        <button type="button" className={p.view === 'library' ? 'active' : ''} onClick={() => p.onNav('library')} aria-label="Library"><BookOpen size={17} />{!rail && <span>Library</span>}</button>
       </nav>
       {!rail && (
         <div className="history">
-          <label className="side-search"><Search size={14} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter chats" aria-label="Filter chats" />{query && <button type="button" aria-label="Clear filter" onClick={() => setQuery('')}><X size={13} /></button>}</label>
+          <label className="side-search"><Search size={14} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" />{query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><X size={13} /></button>}</label>
           <div className="history-scroll">
             {pinned.length > 0 && <section><h4>Pinned</h4><ul><AnimatePresence initial={false}>{pinned.map(item)}</AnimatePresence></ul></section>}
             {groups.map(([g, list]) => <section key={g}><h4>{g}</h4><ul><AnimatePresence initial={false}>{list.map(item)}</AnimatePresence></ul></section>)}
@@ -122,10 +120,10 @@ export default function Sidebar(p: Props) {
         {menu && menuConv && (
           <motion.div ref={menuRef} role="menu" className="ctx-menu" style={{ left: Math.min(menu.x, window.innerWidth - 200), top: Math.min(menu.y, window.innerHeight - 230) }}
             initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ duration: 0.12 }}>
-            <button role="menuitem" type="button" disabled={!p.caps.organize} title={organizeHint} onClick={() => { p.onPin(menuConv.id); closeMenu(); }}>{menuConv.pinnedAt ? <PinOff size={15} /> : <Pin size={15} />}{menuConv.pinnedAt ? 'Unpin' : 'Pin'}</button>
+            {p.caps.organize && <button role="menuitem" type="button" onClick={() => { p.onPin(menuConv.id); closeMenu(); }}>{menuConv.pinnedAt ? <PinOff size={15} /> : <Pin size={15} />}{menuConv.pinnedAt ? 'Unpin' : 'Pin'}</button>}
             <button role="menuitem" type="button" onClick={() => { setRenaming(menuConv.id); setDraft(menuConv.title); closeMenu(); }}><Pencil size={15} />Rename</button>
-            <button role="menuitem" type="button" disabled={!p.caps.sharing} title={p.caps.sharing ? undefined : 'Needs migration 03'} onClick={() => { p.onShare(menuConv.id); closeMenu(); }}><Share2 size={15} />Share…</button>
-            <button role="menuitem" type="button" disabled={!p.caps.organize} title={organizeHint} onClick={() => { p.onArchive(menuConv.id); closeMenu(); }}>{menuConv.archivedAt ? <ArchiveRestore size={15} /> : <Archive size={15} />}{menuConv.archivedAt ? 'Unarchive' : 'Archive'}</button>
+            {p.caps.sharing && <button role="menuitem" type="button" onClick={() => { p.onShare(menuConv.id); closeMenu(); }}><Share2 size={15} />Share</button>}
+            {p.caps.organize && <button role="menuitem" type="button" onClick={() => { p.onArchive(menuConv.id); closeMenu(); }}>{menuConv.archivedAt ? <ArchiveRestore size={15} /> : <Archive size={15} />}{menuConv.archivedAt ? 'Unarchive' : 'Archive'}</button>}
             <hr />
             <button role="menuitem" type="button" className="danger" onClick={() => { p.onDelete(menuConv.id); closeMenu(); }}><Trash2 size={15} />Delete</button>
           </motion.div>

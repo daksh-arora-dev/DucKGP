@@ -26,10 +26,11 @@ export default function ProfileSetup({
     const get = (field: string) =>
       String(form.get(field) ?? '').trim();
 
-    const year = Number(get('year_of_study'));
+    const yearText = get('year_of_study');
+    const year = yearText ? Number(yearText) : null;
 
-    if (!Number.isInteger(year) || year < 1 || year > 7) {
-      setError('Enter a valid year of study.');
+    if (year === null || !Number.isInteger(year) || year < 1 || year > 7) {
+      setError('Enter a valid study year.');
       return;
     }
 
@@ -76,73 +77,49 @@ export default function ProfileSetup({
 
         <Duck size={84} />
         <h1>DucKGP</h1>
-        <h2>Complete Your Profile</h2>
+        <h2>About You</h2>
 
-        <p>
-          Enter your student details to continue.
-        </p>
+        <p>Just a few details.</p>
 
         <form onSubmit={handleSubmit} className="profile-form">
 
-          <label>Full Name</label>
+          <label htmlFor="profile-name">Full name</label>
           <input
+            id="profile-name"
             name="full_name"
             type="text"
             placeholder="Your full name"
             required
           />
 
-          <label>Roll Number</label>
-          <input
-            name="roll_number"
-            type="text"
-            placeholder="Institute roll number"
-            required
-          />
+          <label htmlFor="profile-roll-number">Roll number</label>
+          <input id="profile-roll-number" name="roll_number" type="text" required />
 
-          <label>Institute Email</label>
-          <input
-            name="institute_email"
-            type="email"
-            placeholder="Your IIT KGP email"
-            required
-          />
+          <label htmlFor="profile-institute-email">Institute email</label>
+          <input id="profile-institute-email" name="institute_email" type="email" required />
 
-          <label>Personal Email</label>
-          <input
-            name="personal_email"
-            type="email"
-            placeholder="Your personal email"
-            required
-          />
+          <label htmlFor="profile-personal-email">Personal email</label>
+          <input id="profile-personal-email" name="personal_email" type="email" required />
 
-          <label>Department</label>
+          <label htmlFor="profile-department">Department</label>
           <input
+            id="profile-department"
             name="department"
             type="text"
-            placeholder="Chemical Engineering"
+            placeholder="Your department"
             required
           />
 
-          <label>Programme</label>
-          <select name="programme" required defaultValue="">
-            <option value="" disabled>
-              Select programme
-            </option>
-            <option value="BTech">BTech</option>
-            <option value="MTech">MTech</option>
-            <option value="MSc">MSc</option>
-            <option value="PhD">PhD</option>
-            <option value="Other">Other</option>
-          </select>
+          <label htmlFor="profile-programme">Programme</label>
+          <input id="profile-programme" name="programme" type="text" required />
 
-          <label>Year of Study</label>
+          <label htmlFor="profile-year">Study year</label>
           <input
+            id="profile-year"
             name="year_of_study"
             type="number"
             min="1"
             max="7"
-            required
           />
 
           {error && (
@@ -150,7 +127,7 @@ export default function ProfileSetup({
           )}
 
           <button type="submit" disabled={loading}>
-            {loading ? 'Saving...' : 'Complete Registration'}
+            {loading ? 'Saving…' : 'Continue'}
           </button>
 
         </form>

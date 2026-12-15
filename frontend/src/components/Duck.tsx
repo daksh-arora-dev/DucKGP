@@ -56,7 +56,7 @@ export default function Duck({ size = 120, interactive = true, className = '', l
   if (!interactive) return <div className={`duck-stage ${className}`} style={{ width: size, height: size }}>{body}</div>;
   return (
     <motion.button type="button" data-sfx="none" className={`duck-stage duck-button ${className}`} style={{ width: size, height: size }}
-      whileTap={{ scale: 0.94 }} onClick={() => duck.quack()} title={label} aria-label={label}>
+      whileTap={{ scale: 0.94 }} onClick={() => duck.quack()} aria-label={label}>
       {body}
     </motion.button>
   );

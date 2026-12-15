@@ -100,7 +100,6 @@ export function useChat(userId: string | undefined) {
     if (loading || !content || !id || content.length > MAX_MESSAGE || controllers.current.has(id)) return;
     const controller = new AbortController();
     controllers.current.set(id, controller);
-    const conv = convRef.current.find((c) => c.id === id);
     const outgoing: ChatMessage = { id: crypto.randomUUID(), role: 'user', content, createdAt: Date.now(), local: true };
     patchConv(id, (c) => ({ ...c, title: c.messages.length === 0 ? conversationTitle(content) : c.title, messages: [...c.messages, outgoing], updatedAt: Date.now() }));
     setStopped((s) => ({ ...s, [id]: false }));
