@@ -80,7 +80,7 @@ export default function AuthGate() {
   }, [userId, retryCount]);
 
 
-  if (import.meta.env.VITE_BYPASS_AUTH === 'true') {
+  if (import.meta.env.DEV && import.meta.env.VITE_BYPASS_AUTH === 'true') {
     return <App key={userId ?? 'guest'} />;
   }
 

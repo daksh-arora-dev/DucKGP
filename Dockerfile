@@ -6,4 +6,5 @@ RUN python -m pip install --no-cache-dir -r requirements.txt
 RUN useradd --create-home appuser
 USER appuser
 EXPOSE 8000 8001
-CMD ["uvicorn", "kgp_student_assistant.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Single worker keeps in-process conversation locks and background memory tasks consistent.
+CMD ["uvicorn", "kgp_student_assistant.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
