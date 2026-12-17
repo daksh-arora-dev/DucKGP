@@ -50,12 +50,11 @@ class Settings(BaseSettings):
     # Supabase elevated backend access
     supabase_secret_key: str = ""
 
-    # Embeddings. The default endpoint is OpenAI-compatible and expects an API
-    # key; set the base URL and key for another compatible provider.
-    embedding_provider: str = "openai_compatible"
+    # Gemini embeddings use Google's native Gemini API.
+    embedding_provider: str = "gemini"
     embedding_api_key: SecretStr | None = None
-    embedding_base_url: str = "https://api.openai.com/v1"
-    embedding_model: str = "text-embedding-3-small"
+    embedding_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    embedding_model: str = "gemini-embedding-2"
     embedding_dimensions: int = 1536
     embedding_batch_size: int = 64
     embedding_max_retries: int = 4

@@ -36,10 +36,10 @@ Existing Supabase and Google OAuth settings are still required. Set the followin
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `EMBEDDING_PROVIDER` | `openai_compatible` | Provider protocol. The configured server must support an OpenAI-compatible `/embeddings` endpoint. |
-| `EMBEDDING_API_KEY` | empty | Required for vectors; keyword search continues without it. |
-| `EMBEDDING_BASE_URL` | `https://api.openai.com/v1` | Provider API base URL. |
-| `EMBEDDING_MODEL` | `text-embedding-3-small` | Model used for website and email embeddings. |
+| `EMBEDDING_PROVIDER` | `gemini` | Uses Google's native Gemini embedding API. |
+| `EMBEDDING_API_KEY` | empty | Gemini API key; required for vectors. Keyword search continues without it. |
+| `EMBEDDING_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini API base URL. |
+| `EMBEDDING_MODEL` | `gemini-embedding-2` | Model used for website and email embeddings. |
 | `EMBEDDING_DIMENSIONS` | `1536` | Must match the installed SQL schema. |
 | `EMBEDDING_BATCH_SIZE` | `64` | Chunks sent per embedding request. |
 | `EMBEDDING_MAX_RETRIES` | `4` | Embedding request retry count. |
@@ -58,7 +58,7 @@ Existing Supabase and Google OAuth settings are still required. Set the followin
 | `GMAIL_API_MAX_RETRIES` | `5` | Retry count for quota and server failures from Google. |
 | `GMAIL_API_RETRY_BASE_SECONDS` | `1.0` | Exponential retry delay base for Google requests. |
 
-The SQL currently fixes vector dimensions at 1536. A model/provider change must return that many values unless the schema is migrated too. Embedding sends passage text to the configured embedding provider. Gmail indexing therefore sends private email text to that provider; disclose this in the consent UI and choose a provider that matches the project's privacy needs. Tokens, email bodies, and vector values are not written to logs.
+The SQL currently fixes vector dimensions at 1536. Gemini Embedding 2 supports this output size, so the existing schema can remain unchanged. Embedding sends passage text to Google's Gemini API. Gmail indexing therefore sends private email text to Google; disclose this in the consent UI. Tokens, email bodies, and vector values are not written to logs. Switching embedding models requires re-embedding existing website and email chunks because vectors from different models cannot be compared. The workers identify old vectors by model ID and replace them as they process chunks.
 
 ## Run workers and backfills
 

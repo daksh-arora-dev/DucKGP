@@ -35,14 +35,14 @@ def test_html_headings_are_preserved_as_chunk_sections():
 
 
 def test_embedding_client_sends_config_and_validates_dimension(monkeypatch):
-    monkeypatch.setattr(settings, "embedding_provider", "openai_compatible")
+    monkeypatch.setattr(settings, "embedding_provider", "gemini")
     requests = []
 
     def respond(request):
         requests.append(request)
         return httpx.Response(
             200,
-            json={"data": [{"index": 0, "embedding": [0.1, 0.2]}]},
+            json={"embeddings": [{"values": [0.1, 0.2]}]},
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
@@ -55,12 +55,13 @@ def test_embedding_client_sends_config_and_validates_dimension(monkeypatch):
         )
         assert embedder.embed_texts(["question text"]) == [[0.1, 0.2]]
 
-    assert requests[0].url.path == "/v1/embeddings"
-    assert requests[0].read()
+    assert requests[0].url.path == "/v1/models/test-model:batchEmbedContents"
+    assert requests[0].headers["x-goog-api-key"] == "test-key"
+    assert b"task: search result | query: question text" in requests[0].read()
 
 
 def test_embedding_client_retries_rate_limit(monkeypatch):
-    monkeypatch.setattr(settings, "embedding_provider", "openai_compatible")
+    monkeypatch.setattr(settings, "embedding_provider", "gemini")
     monkeypatch.setattr(embedding_client.time, "sleep", lambda _: None)
     attempts = 0
 
@@ -69,7 +70,7 @@ def test_embedding_client_retries_rate_limit(monkeypatch):
         attempts += 1
         if attempts == 1:
             return httpx.Response(429, headers={"Retry-After": "0"})
-        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0]}]})
+        return httpx.Response(200, json={"embeddings": [{"values": [1.0]}]})
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         result = EmbeddingClient(
@@ -89,8 +90,9 @@ def test_embed_batch_saves_vectors_without_logging_content(monkeypatch):
         return httpx.Response(200, json=1)
 
     class FakeEmbedder:
-        def embed_texts(self, texts):
+        def embed_texts(self, texts, *, input_type):
             assert texts == ["Title\nSection\nPrivate page text"]
+            assert input_type == "document"
             return [[0.25]]
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:

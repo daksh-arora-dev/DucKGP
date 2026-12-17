@@ -58,7 +58,7 @@ def embed_batch(
         return 0
     model = embedder or EmbeddingClient(client)
     texts = ["\n".join(part for part in (chunk.title, chunk.section, chunk.content) if part) for chunk in chunks]
-    vectors = model.embed_texts(texts)
+    vectors = model.embed_texts(texts, input_type="document")
     items = [
         {
             "chunk_id": chunk.chunk_id,

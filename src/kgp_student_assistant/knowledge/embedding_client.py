@@ -1,4 +1,4 @@
-"""Small OpenAI-compatible embedding client with bounded retry and validation."""
+"""Embedding client for Gemini's native API with bounded retries and validation."""
 
 import logging
 import math
@@ -33,31 +33,49 @@ class EmbeddingClient:
         self.dimensions = dimensions or settings.embedding_dimensions
         self.max_retries = max_retries or settings.embedding_max_retries
         self.retry_base_seconds = retry_base_seconds or settings.embedding_retry_base_seconds
-        if settings.embedding_provider != "openai_compatible":
-            raise ValueError("EMBEDDING_PROVIDER must be 'openai_compatible'.")
+        if settings.embedding_provider != "gemini":
+            raise ValueError("EMBEDDING_PROVIDER must be 'gemini'.")
         if not self.api_key:
             raise ValueError("EMBEDDING_API_KEY is required to create embeddings.")
         if self.dimensions < 1:
             raise ValueError("EMBEDDING_DIMENSIONS must be a positive integer.")
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        """Embed a batch and return vectors in the same order as the input."""
+    def embed_texts(
+        self,
+        texts: list[str],
+        *,
+        input_type: str = "query",
+    ) -> list[list[float]]:
+        """Embed queries or documents, preserving input order."""
         if not texts:
             return []
         if any(not text.strip() for text in texts):
             raise ValueError("Embedding input cannot contain blank text.")
+        if input_type not in {"query", "document"}:
+            raise ValueError("input_type must be 'query' or 'document'.")
+
+        if input_type == "query":
+            prepared_texts = [f"task: search result | query: {text}" for text in texts]
+        else:
+            prepared_texts = [f"title: none | text: {text}" for text in texts]
+
+        model_name = self.model.removeprefix("models/")
+        requests = [
+            {
+                "model": f"models/{model_name}",
+                "content": {"parts": [{"text": text}]},
+                "outputDimensionality": self.dimensions,
+            }
+            for text in prepared_texts
+        ]
 
         response: httpx.Response | None = None
         for attempt in range(self.max_retries + 1):
             try:
                 response = self.client.post(
-                    f"{self.base_url}/embeddings",
-                    headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={
-                        "model": self.model,
-                        "input": texts,
-                        "dimensions": self.dimensions,
-                    },
+                    f"{self.base_url}/models/{model_name}:batchEmbedContents",
+                    headers={"x-goog-api-key": self.api_key},
+                    json={"requests": requests},
                 )
                 if response.status_code == 429 or response.status_code >= 500:
                     response.raise_for_status()
@@ -77,8 +95,8 @@ class EmbeddingClient:
         if response is None:
             raise RuntimeError("Embedding request did not produce a response.")
         try:
-            items = response.json()["data"]
-            vectors = [item["embedding"] for item in sorted(items, key=lambda item: item["index"])]
+            items = response.json()["embeddings"]
+            vectors = [item["values"] for item in items]
         except (KeyError, TypeError, ValueError) as exc:
             raise RuntimeError("Embedding service returned an invalid response.") from exc
         if len(vectors) != len(texts):
@@ -107,4 +125,7 @@ class EmbeddingClient:
 
 def embedding_model_id() -> str:
     """Identify model and dimensionality so stale vectors are re-embedded."""
-    return f"{settings.embedding_model}:{settings.embedding_dimensions}"
+    return (
+        f"{settings.embedding_provider}:{settings.embedding_model}:"
+        f"{settings.embedding_dimensions}"
+    )

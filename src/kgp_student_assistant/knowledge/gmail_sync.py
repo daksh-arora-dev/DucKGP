@@ -296,7 +296,9 @@ async def _embed_pending_user_mail(user_id: str, job_id: str) -> int:
 
         def embed_batch(batch_texts: list[str] = texts) -> list[list[float]]:
             with httpx.Client(timeout=60) as sync_client:
-                return EmbeddingClient(sync_client).embed_texts(batch_texts)
+                return EmbeddingClient(sync_client).embed_texts(
+                    batch_texts, input_type="document"
+                )
 
         vectors = await asyncio.to_thread(embed_batch)
         items = [
