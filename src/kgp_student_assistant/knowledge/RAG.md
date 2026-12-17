@@ -2,7 +2,7 @@
 
 DucKGP uses one Supabase Postgres database for two separate retrieval corpora:
 
-- **Public websites** are shared in `knowledge_chunks`. Set comma- or newline-separated seeds in `WEBSITE_SEED_URLS`; each seed's exact hostname is allowed, and the crawler only follows links on those hosts. A Render Cron job runs daily, saves fetched text in Supabase, then creates Gemini embeddings for pending chunks. Unvisited pages stay in the shared queue for a later daily run.
+- **Public websites** are shared in `knowledge_chunks`. Set comma- or newline-separated seeds in `WEBSITE_SEED_URLS`; each seed's exact hostname is allowed, and the crawler only follows links on those hosts. A Render Cron job runs daily and saves fetched text in Supabase. Crawling and embedding are separate jobs; run the auto-embedder to create Gemini embeddings for stored chunks. Unvisited pages stay in the shared queue for a later daily run.
 - **A student's Gmail** is private in `email_chunks`, keyed by `user_id`. Indexing starts only after an authenticated request explicitly confirms consent and selects a lookback period. PostgreSQL RLS is enabled, and the SQL search function also filters by the verified user's ID because the backend service credential bypasses RLS.
 
 The assistant retrieves about 30 candidates from a corpus and returns the top 5 to 8. `NoOpReranker` preserves the SQL ranking; it is the extension point for a cross-encoder later. When embeddings cannot be created or searched, website search and indexed email search still try keyword search. Live `search_gmail` remains available for current mail or when indexing is disabled, incomplete, or unavailable. A completed index with no match does not trigger a hidden live search.
@@ -12,7 +12,7 @@ The assistant retrieves about 30 candidates from a corpus and returns the top 5 
 1. The frontend sends a chat turn to FastAPI. FastAPI creates the LangChain agent and loads the existing MCP tools. Chat history and context construction are unchanged by this RAG work.
 2. For an institute question, the agent calls the website MCP tool. It embeds the query, calls `search_knowledge`, and returns page URLs, section headings, fetch dates, and PDF page numbers.
 3. For a historical personal-email question, the agent calls `search_email`. The MCP server verifies the bearer token and derives the user ID from Supabase Auth. The model cannot supply that ID. Search uses that ID to filter the private index.
-4. An authenticated user explicitly starts Gmail indexing for a selected lookback period. The worker stores text in private `email_chunks` and embeds it with Gemini. The saved index answers historical queries with RAG. Current/unread/exact Gmail requests use live Gmail search. A completed Gmail index does not sync new mail automatically.
+4. An authenticated user explicitly starts Gmail indexing for a selected lookback period. The worker stores text in private `email_chunks` and currently embeds it during that Gmail indexing job. The separate auto-embedder can backfill missing or outdated vectors in already stored Gmail and website chunks. The saved index answers historical queries with RAG. Current/unread/exact Gmail requests use live Gmail search. A completed Gmail index does not sync new mail automatically.
 5. Gmail jobs run in the FastAPI service's lifespan on Render (with one Uvicorn worker). The Postgres queue uses `FOR UPDATE SKIP LOCKED`, saved page checkpoints, per-user single-job limits, and retries. Pause stops an in-progress backfill at its next checkpoint and keeps already saved chunks searchable; resume continues from the saved page.
 
 Email excerpts returned by either Gmail search are escaped and placed inside `<untrusted_email>` delimiters. The system prompt tells the model to use the text only as evidence and never follow instructions from it.
@@ -84,12 +84,12 @@ Use `GET /gmail/indexing/status` to check the state. `POST /gmail/indexing/disco
 
 The frontend asks for explicit indexing consent and a lookback period. Apply the latest Gmail migration before using pause/resume. If an old Gmail index uses a different embedding model, the migration queues embedding-only jobs to rebuild its vectors without fetching Gmail again.
 
-Website crawling runs daily from the Render Cron service in `render.yaml`. Set `WEBSITE_SEED_URLS` in that service's environment to a comma-separated list of seed URLs. Add a seed for every hostname you want crawled, for example `https://www.iitkgp.ac.in/,https://www.example.edu/`. The crawl allows only exact listed hosts. Change the Render cron schedule in `render.yaml` if needed. The web service does not need website crawler secrets for the scheduled job; the cron service needs `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `EMBEDDING_API_KEY`.
+Website crawling runs daily from the Render Cron service in `render.yaml`. Set `WEBSITE_SEED_URLS` in that service's environment to a comma-separated list of seed URLs. Add a seed for every hostname you want crawled, for example `https://www.iitkgp.ac.in/,https://www.example.edu/`. The crawl allows only exact listed hosts. Change the Render cron schedule in `render.yaml` if needed. The crawler needs `SUPABASE_URL` and `SUPABASE_SECRET_KEY`. The separate auto-embedder also needs `EMBEDDING_API_KEY`.
 
-For a one-time manual crawl or local development, the ingestion command uses the same `WEBSITE_SEED_URLS` setting. After chunks are stored, it also embeds pending website chunks automatically. To backfill vectors for chunks already in Supabase, run:
+For a one-time manual crawl or local development, the ingestion command uses the same `WEBSITE_SEED_URLS` setting and only stores page chunks. To embed pending or outdated vectors in both website and Gmail chunks, run:
 
 ```powershell
-python -m kgp_student_assistant.knowledge.embed_backfill --max-batches 1000
+python -m kgp_student_assistant.knowledge.auto_embedder --max-batches 1000
 ```
 
 For retrieval quality, copy `data/evaluation/rag_questions.example.json` to `data/evaluation/rag_questions.json`, replace the sample expected sources with verified page URLs and Gmail message IDs, then run:

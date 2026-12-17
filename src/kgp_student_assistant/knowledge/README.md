@@ -17,7 +17,7 @@ WEBSITE_SEED_URLS=https://www.iitkgp.ac.in/,https://www.example.edu/
 
 The crawler only follows links on the exact hostnames in the seed list. Add a separate seed for each hostname. It follows `robots.txt`, waits between requests, rejects IP-literal/local hostnames and limits each run to the configured page count and depth. Newly found pages stay in the shared Supabase queue for later runs.
 
-In production, `render.yaml` defines a daily Render Cron job that crawls configured seeds, stores page chunks in Supabase, and processes pending Gemini embeddings. `WEBSITE_MAX_PAGES_PER_RUN`, `WEBSITE_MAX_DEPTH`, `WEBSITE_REVISIT_AFTER_HOURS`, and `WEBSITE_CRAWL_DELAY_SECONDS` tune the job.
+In production, `render.yaml` defines a daily Render Cron job that crawls configured seeds and stores page chunks in Supabase. Crawling does not call Gemini. `WEBSITE_MAX_PAGES_PER_RUN`, `WEBSITE_MAX_DEPTH`, `WEBSITE_REVISIT_AFTER_HOURS`, and `WEBSITE_CRAWL_DELAY_SECONDS` tune the job.
 
 ## Embed already-saved chunks
 
@@ -27,7 +27,7 @@ To backfill missing or outdated Gemini embeddings for both `knowledge_chunks` an
 python -m kgp_student_assistant.knowledge.auto_embedder
 ```
 
-It uses `EMBEDDING_API_KEY`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`. Gmail chunks are processed only for users whose Gmail indexing state is `indexed` or `active`; paused or disabled accounts remain untouched. Users with an active Gmail job are skipped to avoid competing with that worker. The command does not fetch new mail. It embeds email text already stored in Supabase. The default safety limit is 1,000 batches per corpus or account; if a report says `limit_reached: true`, run the command again to continue.
+It uses `EMBEDDING_API_KEY`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`. Gmail chunks are processed only for users whose Gmail indexing state is `indexed` or `active`; paused or disabled accounts remain untouched. Users with an active Gmail job are skipped to avoid competing with that worker. The command does not fetch new mail or crawl websites. It embeds text already stored in Supabase. The default safety limit is 1,000 batches per corpus or account; if a report says `limit_reached: true`, run the command again to continue.
 
 For a manual run from the repository root:
 
