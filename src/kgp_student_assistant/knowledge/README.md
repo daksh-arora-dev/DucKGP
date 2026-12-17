@@ -19,6 +19,16 @@ The crawler only follows links on the exact hostnames in the seed list. Add a se
 
 In production, `render.yaml` defines a daily Render Cron job that crawls configured seeds, stores page chunks in Supabase, and processes pending Gemini embeddings. `WEBSITE_MAX_PAGES_PER_RUN`, `WEBSITE_MAX_DEPTH`, `WEBSITE_REVISIT_AFTER_HOURS`, and `WEBSITE_CRAWL_DELAY_SECONDS` tune the job.
 
+## Embed already-saved chunks
+
+To backfill missing or outdated Gemini embeddings for both `knowledge_chunks` and Gmail `email_chunks`, run this from the repository root:
+
+```powershell
+python -m kgp_student_assistant.knowledge.auto_embedder
+```
+
+It uses `EMBEDDING_API_KEY`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`. Gmail chunks are processed only for users whose Gmail indexing state is `indexed` or `active`; paused or disabled accounts remain untouched. Users with an active Gmail job are skipped to avoid competing with that worker. The command does not fetch new mail. It embeds email text already stored in Supabase. The default safety limit is 1,000 batches per corpus or account; if a report says `limit_reached: true`, run the command again to continue.
+
 For a manual run from the repository root:
 
 ```powershell
