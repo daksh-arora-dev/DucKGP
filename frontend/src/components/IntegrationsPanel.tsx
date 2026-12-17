@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Loader2, Lock, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { CATEGORIES, type IntegrationDef } from '../core/integrations';
 import { useIntegrations } from '../core/IntegrationsProvider';
 import { spring } from '../core/motion';
 import EcosystemRing from './EcosystemRing';
+import { Modal } from './ui';
+import { apiRequest } from '../lib/api';
+import { toast } from '../core/toast';
 
 interface Props { onPrompt: (prompt: string) => void; onView: (v: 'library') => void; focusId?: string | null }
 
@@ -13,6 +16,51 @@ const KIND_LABEL = { account: 'Your account', 'public-tool': 'Built-in tool', wo
 export default function IntegrationsPanel({ onPrompt, onView, focusId }: Props) {
   const { defs, states, connect, disconnect, refresh } = useIntegrations();
   const [open, setOpen] = useState<string | null>(focusId ?? null);
+  const [indexDialogOpen, setIndexDialogOpen] = useState(false);
+  const [monthsBack, setMonthsBack] = useState(6);
+  const [indexConsent, setIndexConsent] = useState(false);
+  const [indexBusy, setIndexBusy] = useState(false);
+  const [indexError, setIndexError] = useState('');
+  const [indexStatus, setIndexStatus] = useState<{ enabled: boolean; status?: string; last_synced_at?: string | null; last_error?: string | null } | null>(null);
+  const gmailConnected = states.gmail?.status === 'connected';
+
+  useEffect(() => {
+    if (open !== 'gmail' || !gmailConnected) return;
+    let active = true;
+    let timer: number | undefined;
+    const loadStatus = async () => {
+      try {
+        const status = await apiRequest<{ enabled: boolean; status?: string; last_synced_at?: string | null; last_error?: string | null }>('/gmail/indexing/status');
+        if (!active) return;
+        setIndexStatus(status);
+        setIndexError('');
+        if (['queued', 'backfilling', 'syncing'].includes(status.status ?? '')) {
+          timer = window.setTimeout(() => { void loadStatus(); }, 4000);
+        }
+      } catch (error) {
+        if (active) setIndexError(error instanceof Error ? error.message : 'Could not check Gmail indexing.');
+      }
+    };
+    void loadStatus();
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [open, gmailConnected, indexStatus?.status]);
+
+  async function startIndexing() {
+    if (!indexConsent || indexBusy) return;
+    setIndexBusy(true);
+    setIndexError('');
+    try {
+      await apiRequest('/gmail/indexing', 'POST', { consent: true, months_back: monthsBack });
+      setIndexStatus({ enabled: true, status: 'queued' });
+      setIndexDialogOpen(false);
+      setIndexConsent(false);
+      toast('success', 'Gmail indexing queued', `DucKGP will index the last ${monthsBack} months.`);
+    } catch (error) {
+      setIndexError(error instanceof Error ? error.message : 'Could not start Gmail indexing.');
+    } finally {
+      setIndexBusy(false);
+    }
+  }
 
   const card = (d: IntegrationDef) => {
     const st = states[d.id];
@@ -37,6 +85,27 @@ export default function IntegrationsPanel({ onPrompt, onView, focusId }: Props) 
                 {d.note && <p className="note">{d.note}</p>}
                 {st?.error && <p className="error-text" role="alert">{st.error}</p>}
                 {connected && st?.label && <p className="muted">Connected as <strong>{st.label}</strong></p>}
+                {d.id === 'gmail' && connected && (
+                  <div className="gmail-index">
+                    <div>
+                      <strong>Email index</strong>
+                      <p className="muted small">
+                        {indexStatus?.status === 'active' ? 'Ready to search indexed mail.'
+                          : indexStatus?.status === 'queued' ? 'Waiting for the worker to start.'
+                            : ['backfilling', 'syncing'].includes(indexStatus?.status ?? '') ? 'Indexing your mail…'
+                              : indexStatus?.status === 'failed' ? 'Indexing failed. Check the error below.'
+                                : 'Not started. Live Gmail search still works.'}
+                        {indexStatus?.last_synced_at && indexStatus.status === 'active' ? ` Last synced ${new Date(indexStatus.last_synced_at).toLocaleString()}.` : ''}
+                      </p>
+                    </div>
+                    <button type="button" className="btn ghost" disabled={indexBusy || ['queued', 'backfilling', 'syncing'].includes(indexStatus?.status ?? '')}
+                      onClick={() => { setIndexConsent(false); setIndexDialogOpen(true); }}>
+                      {indexBusy ? <Loader2 className="spin" size={14} /> : null}
+                      {indexStatus?.status === 'active' ? 'Reindex mail' : 'Index Gmail'}
+                    </button>
+                    {(indexStatus?.last_error || indexError) && <p className="error-text" role="alert">{indexStatus?.last_error || indexError}</p>}
+                  </div>
+                )}
                 {d.tools && <p className="meta"><b>Tools</b> {d.tools.map((t) => <code key={t}>{t}</code>)}</p>}
                 {d.permissions && <div className="meta"><b><Lock size={12} /> Permissions</b><ul>{d.permissions.map((p) => <li key={p}>{p}</li>)}</ul></div>}
                 {d.setup && !connected && <div className="meta"><b>Setup</b><ul>{d.setup.map((p) => <li key={p}>{p}</li>)}</ul></div>}
@@ -71,6 +140,23 @@ export default function IntegrationsPanel({ onPrompt, onView, focusId }: Props) 
         if (!items.length) return null;
         return <section key={cat}><h3 className="group-title">{cat}</h3><div className="int-list">{items.map(card)}</div></section>;
       })}
+      <Modal open={indexDialogOpen} onClose={() => setIndexDialogOpen(false)} title="Index Gmail">
+        <div className="modal-body stack">
+          <p className="muted">DucKGP will read and index messages from the selected period. It stores searchable email text in your private database. It cannot send, delete, or change emails.</p>
+          <label className="field-inline">Look back
+            <select value={monthsBack} onChange={(event) => setMonthsBack(Number(event.target.value))}>
+              {[1, 3, 6, 12, 24, 60, 120].map((months) => <option key={months} value={months}>{months} months</option>)}
+            </select>
+          </label>
+          <label className="check"><input type="checkbox" checked={indexConsent} onChange={(event) => setIndexConsent(event.target.checked)} /> I consent to indexing these Gmail messages.</label>
+        </div>
+        <footer className="modal-foot">
+          <button type="button" className="btn ghost" onClick={() => setIndexDialogOpen(false)}>Cancel</button>
+          <button type="button" className="btn primary" disabled={!indexConsent || indexBusy} onClick={() => { void startIndexing(); }}>
+            {indexBusy && <Loader2 className="spin" size={14} />} Start indexing
+          </button>
+        </footer>
+      </Modal>
     </div>
   );
 }

@@ -10,3 +10,5 @@ build/
 dist/
 data/private/
 *.sqlite3
+.vercel
+.env*
