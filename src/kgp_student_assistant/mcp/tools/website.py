@@ -1,4 +1,4 @@
-"""Give the chat agent citation-ready excerpts from the official website."""
+"""Search the shared index of configured public websites, including IIT KGP, and return citation-ready text excerpts with source URLs and dates."""
 
 import asyncio
 import logging
@@ -13,16 +13,18 @@ logger = logging.getLogger(__name__)
 
 
 async def search_iitkgp_website(query: str, limit: int = settings.website_result_top_k) -> dict:
-    """Search the stored IIT KGP website index for official institute information.
+    """Search the shared index of configured public websites for source-backed information.
 
-    Choose this tool for questions whose answer should come from public
-    ``iitkgp.ac.in`` pages or text-based PDFs, including admissions, academic
-    programmes, calendars, fees, facilities, policies, notices, and institute
-    contacts. Prefer a specific query with the key subject, programme, year, or
-    policy name. This combines semantic similarity with keyword matching over
-    passages already fetched and indexed in Supabase. If embeddings are missing
-    or unavailable, it falls back to keyword-only search. It does not browse the live web or guarantee that every IIT KGP page has been
-    indexed. It is not a substitute for a student's private ERP/account data.
+    Choose this tool for IIT KGP facts and for questions about any other public
+    website the project administrator has added to ``WEBSITE_SEED_URLS``. The
+    crawler only follows exact hostnames listed there. The index can contain
+    public HTML pages and text-based PDFs. Prefer a specific query with the key
+    subject, programme, year, or policy name. Search combines semantic
+    similarity with keyword matching over passages already fetched and indexed
+    in Supabase. If embeddings are missing or unavailable, it falls back to
+    keyword-only search. It does not browse the live web or guarantee that every
+    page on a configured site has been indexed. It is not a substitute for a
+    student's private ERP/account data.
 
     Args:
         query: Search words describing the requested IIT KGP information. Use
@@ -56,7 +58,7 @@ async def search_iitkgp_website(query: str, limit: int = settings.website_result
             "message": "Official website search is temporarily unavailable.",
         }
     messages = {
-        "not_indexed": "Official website search has not been set up yet.",
+        "not_indexed": "The configured public website index has not been set up yet.",
         "no_matches": "No matching indexed passages. Try more specific keywords.",
         "ok": "Use only relevant passages and cite their source URLs. This is indexed content.",
     }

@@ -1,8 +1,9 @@
-"""Bounded, resumable crawling for the public IIT KGP website."""
+"""Bounded, resumable crawling for explicitly configured public websites."""
 
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
@@ -13,24 +14,44 @@ from kgp_student_assistant.knowledge.documents import Document, extract_html, ex
 from kgp_student_assistant.knowledge.state_store import SupabaseCrawlState
 
 HOME_URL = "https://www.iitkgp.ac.in/"
-ALLOWED_HOSTS = {"iitkgp.ac.in", "www.iitkgp.ac.in"}
+DEFAULT_ALLOWED_HOSTS = {"iitkgp.ac.in", "www.iitkgp.ac.in"}
 USER_AGENT = "DucKGP-Knowledge/0.1"
 MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024
 MAX_CRAWL_DEPTH = 10
-REVISIT_AFTER_HOURS = 3
+REVISIT_AFTER_HOURS = 24
 SKIPPED_EXTENSIONS = {
     ".jpg", ".jpeg", ".png", ".gif", ".svg", ".ico", ".webp", ".css", ".js",
     ".zip", ".mp4", ".mp3", ".xlsx", ".docx", ".pptx", ".woff", ".woff2",
 }
 
 
-def official_url(value: str, base: str = HOME_URL) -> str | None:
-    """Normalize a URL, allowing only the public IIT KGP website and www alias."""
+def _public_hostname(hostname: str | None) -> str | None:
+    if not hostname:
+        return None
+    host = hostname.rstrip(".").lower()
+    try:
+        ip_address(host)
+        return None
+    except ValueError:
+        pass
+    if "." not in host or host.endswith((".localhost", ".local", ".internal", ".test")):
+        return None
+    return host
+
+
+def normalize_site_url(
+    value: str,
+    base: str = HOME_URL,
+    allowed_hosts: set[str] | None = None,
+) -> str | None:
+    """Normalize a URL only when its exact host is in the configured seed allowlist."""
     try:
         parts = urlsplit(urljoin(base, value.strip()))
+        hostname = _public_hostname(parts.hostname)
+        hosts = allowed_hosts if allowed_hosts is not None else DEFAULT_ALLOWED_HOSTS
         if (
             parts.scheme not in {"http", "https"}
-            or parts.hostname not in ALLOWED_HOSTS
+            or hostname not in hosts
             or parts.username is not None
             or parts.password is not None
             or parts.port not in {None, 80, 443}
@@ -46,9 +67,26 @@ def official_url(value: str, base: str = HOME_URL) -> str | None:
                 if not key.lower().startswith("utm_")
             )
         )
-        return urlunsplit(("https", parts.hostname, parts.path or "/", query, ""))
+        return urlunsplit(("https", hostname, parts.path or "/", query, ""))
     except ValueError:
         return None
+
+
+def official_url(value: str, base: str = HOME_URL) -> str | None:
+    """Backward-compatible URL normalizer for the official IIT KGP domain."""
+    return normalize_site_url(value, base, DEFAULT_ALLOWED_HOSTS)
+
+
+def configured_seed_urls(value: str | None = None) -> list[str]:
+    """Read comma- or newline-separated public seed URLs from one setting."""
+    from kgp_student_assistant.core.config import settings
+
+    raw = settings.website_seed_urls if value is None else value
+    return list(dict.fromkeys(
+        seed.strip()
+        for seed in raw.replace("\n", ",").split(",")
+        if seed.strip()
+    ))
 
 
 @dataclass
@@ -70,14 +108,21 @@ class WebsiteCrawler:
     def __init__(
         self,
         client: httpx.Client,
-        delay: float = 1.0,
-        revisit_after_hours: int = REVISIT_AFTER_HOURS,
+        delay: float | None = None,
+        revisit_after_hours: int | None = None,
     ):
         self.client = client
-        self.delay = delay
-        self.revisit_after_hours = revisit_after_hours
+        from kgp_student_assistant.core.config import settings
+
+        self.delay = settings.website_crawl_delay_seconds if delay is None else delay
+        self.revisit_after_hours = (
+            settings.website_revisit_after_hours
+            if revisit_after_hours is None
+            else revisit_after_hours
+        )
         self.state_store = SupabaseCrawlState(client)
         self.robots: dict[str, RobotFileParser] = {}
+        self.allowed_hosts: set[str] = set(DEFAULT_ALLOWED_HOSTS)
 
     def _download(self, url: str, *, check_robots: bool = True) -> tuple[str, bytes, str]:
         for _ in range(6):
@@ -92,9 +137,11 @@ class WebsiteCrawler:
                 "GET", url, follow_redirects=False, headers={"User-Agent": USER_AGENT}
             ) as response:
                 if response.is_redirect:
-                    target = official_url(response.headers.get("location", ""), url)
+                    target = normalize_site_url(
+                        response.headers.get("location", ""), url, self.allowed_hosts
+                    )
                     if not target:
-                        raise ValueError("Redirect left the allowed IIT KGP website.")
+                        raise ValueError("Redirect left the configured seed websites.")
                     url = target
                     continue
                 response.raise_for_status()
@@ -121,14 +168,30 @@ class WebsiteCrawler:
             self.robots[origin] = policy
         return self.robots[origin]
 
-    def crawl(self, seeds: list[str], max_pages: int = 100, max_depth: int = 2) -> CrawlResult:
+    def crawl(
+        self,
+        seeds: list[str],
+        max_pages: int = 100,
+        max_depth: int = 2,
+        *,
+        started_by: str = "manual",
+    ) -> CrawlResult:
         if not 1 <= max_pages <= 1000 or not 0 <= max_depth <= MAX_CRAWL_DEPTH:
             raise ValueError(f"Use 1-1000 pages and a crawl depth between 0 and {MAX_CRAWL_DEPTH}.")
-        urls = [official_url(seed) for seed in seeds]
-        if not urls or any(url is None for url in urls):
-            raise ValueError("Seeds must be public URLs on iitkgp.ac.in or www.iitkgp.ac.in.")
+        seed_hosts = {
+            host
+            for seed in seeds
+            if (host := _public_hostname(urlsplit(urljoin(HOME_URL, seed.strip())).hostname))
+        }
+        self.allowed_hosts = seed_hosts
+        urls = [normalize_site_url(seed, HOME_URL, self.allowed_hosts) for seed in seeds]
+        if not urls or not seed_hosts or any(url is None for url in urls):
+            raise ValueError(
+                "Seeds must be public HTTP(S) URLs with a public hostname. "
+                "Only the exact hosts in the seed list will be crawled."
+            )
         seeds = list(dict.fromkeys(urls))
-        run_id = self.state_store.start_run(seeds, max_pages, max_depth)
+        run_id = self.state_store.start_run(seeds, max_pages, max_depth, started_by=started_by)
         result = CrawlResult(run_id=run_id)
 
         try:
@@ -140,6 +203,16 @@ class WebsiteCrawler:
 
             for page in batch:
                 url = page["url"]
+                if _public_hostname(urlsplit(url).hostname) not in self.allowed_hosts:
+                    self.state_store.set_page(
+                        url,
+                        {
+                            "status": "skipped",
+                            "last_error": "Seed host is not currently configured.",
+                        },
+                    )
+                    result.skipped += 1
+                    continue
                 depth = int(page["depth"])
                 result.visited += 1
                 result.visited_urls.append(url)
@@ -207,7 +280,11 @@ class WebsiteCrawler:
                         dict.fromkeys(
                             target
                             for link in links
-                            if (target := official_url(link, final_url)) is not None
+                            if (
+                                target := normalize_site_url(
+                                    link, final_url, self.allowed_hosts
+                                )
+                            ) is not None
                         )
                     )
                     result.discovered_links.extend(

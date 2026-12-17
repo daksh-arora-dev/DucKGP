@@ -6,15 +6,16 @@ from pathlib import Path
 
 import httpx
 
-from kgp_student_assistant.knowledge.crawler import HOME_URL, WebsiteCrawler
+from kgp_student_assistant.core.config import settings
+from kgp_student_assistant.knowledge.crawler import WebsiteCrawler, configured_seed_urls
 from kgp_student_assistant.knowledge.embedding_worker import try_process_pending_embeddings
 from kgp_student_assistant.knowledge.index import SupabaseWebsiteIndex
 
 MAX_BATCHES = 100
-MAX_PAGES_PER_BATCH = 100
-MAX_DEPTH = 10
+MAX_PAGES_PER_BATCH = settings.website_max_pages_per_run
+MAX_DEPTH = settings.website_max_depth
 
-# Prevent the normal 3-hour refresh rule from re-queuing pages
+# Prevent the daily refresh rule from re-queuing pages
 # while this bulk backfill is running.
 REVISIT_AFTER_HOURS = 10 * 365 * 24
 
@@ -38,7 +39,7 @@ def main() -> None:
             )
 
             result = crawler.crawl(
-                [HOME_URL],
+                configured_seed_urls(),
                 max_pages=MAX_PAGES_PER_BATCH,
                 max_depth=MAX_DEPTH,
             )

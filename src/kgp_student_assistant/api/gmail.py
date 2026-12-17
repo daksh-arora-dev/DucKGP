@@ -147,6 +147,16 @@ async def gmail_indexing_status(user_id: str = Depends(require_user_id)):
     if not rows:
         return {"enabled": False, "status": "not_enabled"}
     state = rows[0]
+    running_jobs = await admin_db(
+        "GET", "jobs",
+        params={
+            "user_id": f"eq.{user_id}",
+            "job_type": "eq.gmail_sync",
+            "status": "eq.running",
+            "select": "id",
+            "limit": "1",
+        },
+    )
     return {
         "enabled": True,
         "scope_months": state["scope_months"],
@@ -154,7 +164,37 @@ async def gmail_indexing_status(user_id: str = Depends(require_user_id)):
         "last_synced_at": state.get("last_synced_at"),
         "last_error": state.get("last_error"),
         "updated_at": state["updated_at"],
+        "worker_stopping": state["status"] == "paused" and bool(running_jobs),
     }
+
+
+@router.post("/indexing/pause")
+async def pause_gmail_indexing(user_id: str = Depends(require_user_id)):
+    """Pause an in-progress index. Previously saved messages remain searchable."""
+    try:
+        result = await admin_db(
+            "POST", "rpc/pause_gmail_indexing", payload={"p_user_id": user_id}
+        )
+    except httpx.HTTPStatusError as exc:
+        logger.warning("Could not pause Gmail indexing (%s)", exc.response.status_code)
+        raise HTTPException(503, "Could not pause Gmail indexing.") from exc
+    return {"status": "paused", "result": result}
+
+
+@router.post("/indexing/resume")
+async def resume_gmail_indexing(user_id: str = Depends(require_user_id)):
+    """Resume the interrupted Gmail backfill from its saved page token."""
+    try:
+        result = await admin_db(
+            "POST", "rpc/resume_gmail_indexing", payload={"p_user_id": user_id}
+        )
+    except httpx.HTTPStatusError as exc:
+        logger.warning("Could not resume Gmail indexing (%s)", exc.response.status_code)
+        if exc.response.status_code == 409:
+            raise HTTPException(409, "Wait a few seconds for the current worker to stop, then retry.") from exc
+        raise HTTPException(503, "Could not resume Gmail indexing.") from exc
+    job = result[0] if isinstance(result, list) and result else result
+    return {"status": job.get("job_status", "queued"), "job_id": job.get("job_id")}
 
 
 @router.post("/indexing/disconnect-and-delete")

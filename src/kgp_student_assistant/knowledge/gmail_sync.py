@@ -31,6 +31,10 @@ class GmailApiError(RuntimeError):
         super().__init__(f"Gmail API returned HTTP {status_code}.")
 
 
+class GmailIndexingPaused(RuntimeError):
+    """Raised at a checkpoint when the user pauses indexing."""
+
+
 class _HtmlText(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -228,9 +232,14 @@ async def _get_sync_state(user_id: str) -> dict[str, Any] | None:
 
 
 async def _patch_sync_state(user_id: str, values: dict[str, Any]) -> None:
+    params = {"user_id": f"eq.{user_id}"}
+    # A worker may finish an HTTP call just as the user pauses. Never let that
+    # late checkpoint change the user's paused state back to backfilling.
+    if values.get("status") in {"backfilling", "syncing", "indexed", "active"}:
+        params["status"] = "not.in.(paused,disabled)"
     await admin_db(
         "PATCH", "gmail_sync_state",
-        params={"user_id": f"eq.{user_id}"},
+        params=params,
         payload={**values, "updated_at": datetime.now(UTC).isoformat()},
     )
 
@@ -338,7 +347,7 @@ async def _run_backfill(
     state: dict[str, Any],
 ) -> None:
     user_id = str(job["user_id"])
-    if state["status"] == "active":
+    if state["status"] in {"active", "indexed"}:
         return
     if not state.get("history_id"):
         profile = await _gmail_profile(client, access_token)
@@ -352,7 +361,10 @@ async def _run_backfill(
     page_token = state.get("backfill_page_token")
     query = f"newer_than:{int(state['scope_months'])}m"
     while True:
-        if not await _get_sync_state(user_id):
+        current = await _get_sync_state(user_id)
+        if not current or current.get("status") in {"disabled", "paused"}:
+            raise GmailIndexingPaused()
+        if current.get("status") in {"active", "indexed"}:
             return
         params: dict[str, Any] = {
             "q": query,
@@ -366,6 +378,9 @@ async def _run_backfill(
             client, access_token, user_id, ids, scope_months=int(state["scope_months"])
         )
         await _embed_pending_user_mail(user_id, str(job["id"]))
+        current = await _get_sync_state(user_id)
+        if not current or current.get("status") in {"disabled", "paused"}:
+            raise GmailIndexingPaused()
         page_token = page.get("nextPageToken")
         await _patch_sync_state(user_id, {
             "backfill_page_token": page_token,
@@ -376,7 +391,7 @@ async def _run_backfill(
         if not page_token:
             await _patch_sync_state(user_id, {
                 "backfill_page_token": None,
-                "status": "active",
+                "status": "indexed",
                 "last_synced_at": datetime.now(UTC).isoformat(),
                 "last_error": None,
             })
@@ -451,21 +466,10 @@ async def _run_incremental(
             break
     await _patch_sync_state(user_id, {
         "history_id": latest_history_id,
-        "status": "active",
+        "status": "indexed",
         "last_synced_at": datetime.now(UTC).isoformat(),
         "last_error": None,
     })
-
-
-async def _schedule_next_sync(user_id: str) -> None:
-    run_after = datetime.now(UTC).timestamp() + settings.gmail_sync_interval_minutes * 60
-    await admin_db(
-        "POST", "rpc/queue_next_gmail_sync",
-        payload={
-            "p_user_id": user_id,
-            "p_run_after": datetime.fromtimestamp(run_after, UTC).isoformat(),
-        },
-    )
 
 
 async def process_gmail_job(client: httpx.AsyncClient, job: dict[str, Any]) -> None:
@@ -474,34 +478,22 @@ async def process_gmail_job(client: httpx.AsyncClient, job: dict[str, Any]) -> N
     job_id = str(job["id"])
     started = time.monotonic()
     state = await _get_sync_state(user_id)
-    if not state or state.get("status") == "disabled":
-        await _patch_job(job_id, {"status": "succeeded", "finished_at": datetime.now(UTC).isoformat()})
+    if not state or state.get("status") in {"disabled", "paused"}:
+        await _patch_job(job_id, {"status": "cancelled", "finished_at": datetime.now(UTC).isoformat(), "locked_at": None})
         return
     try:
-        access_token = await gmail_access_token(user_id)
         mode = job.get("payload", {}).get("mode", "backfill")
-        if mode == "incremental":
-            try:
-                await _run_incremental(client, access_token, job, state)
-            except GmailApiError as exc:
-                if exc.status_code != 404:
-                    raise
-                # Gmail history ids expire. Restart a scoped full backfill from a fresh baseline.
-                profile = await _gmail_profile(client, access_token)
-                await _delete_all_user_chunks(user_id)
-                await _patch_sync_state(user_id, {
-                    "history_id": str(profile["historyId"]),
-                    "backfill_page_token": None,
-                    "status": "backfilling",
-                    "last_error": None,
-                })
-                await _run_backfill(client, access_token, job, {
-                    **state,
-                    "history_id": str(profile["historyId"]),
-                    "backfill_page_token": None,
-                    "status": "backfilling",
-                })
+        if mode == "embed_only":
+            await _embed_pending_user_mail(user_id, job_id)
+        elif mode == "incremental":
+            # Older deployments may have left a queued incremental job behind.
+            # Complete it without fetching new mail; Gmail updates are manual.
+            await _patch_sync_state(user_id, {
+                "status": "indexed",
+                "last_error": None,
+            })
         else:
+            access_token = await gmail_access_token(user_id)
             await _run_backfill(client, access_token, job, state)
         await _patch_job(job_id, {
             "status": "succeeded",
@@ -509,11 +501,18 @@ async def process_gmail_job(client: httpx.AsyncClient, job: dict[str, Any]) -> N
             "locked_at": None,
             "last_error": None,
         })
-        await _schedule_next_sync(user_id)
         logger.info(
-            "Gmail sync job completed",
+            "Gmail indexing job completed; automatic future sync is disabled",
             extra={"job_id": job_id, "duration_seconds": round(time.monotonic() - started, 3)},
         )
+    except GmailIndexingPaused:
+        await _patch_job(job_id, {
+            "status": "cancelled",
+            "finished_at": datetime.now(UTC).isoformat(),
+            "locked_at": None,
+            "last_error": None,
+        })
+        logger.info("Gmail indexing paused at a saved checkpoint", extra={"job_id": job_id})
     except Exception as exc:  # noqa: BLE001 - a job must be rescheduled on any operational error.
         attempt = int(job.get("attempts", 1))
         max_attempts = int(job.get("max_attempts", 8))

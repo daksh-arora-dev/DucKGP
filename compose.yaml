@@ -50,13 +50,9 @@ services:
       GMAIL_FRONTEND_URL: ${GMAIL_FRONTEND_URL:-http://localhost:5173}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-}
       IQPS_BASE_URL: ${IQPS_BASE_URL:-https://iqps-server.metakgp.org}
+      GMAIL_WORKER_ENABLED: ${GMAIL_WORKER_ENABLED:-true}
+      WEBSITE_SEED_URLS: ${WEBSITE_SEED_URLS:-https://www.iitkgp.ac.in/}
     depends_on:
       - mcp
     restart: unless-stopped
 
-  gmail_worker:
-    build: .
-    command: ["python", "-m", "kgp_student_assistant.knowledge.gmail_worker"]
-    environment:
-      <<: *shared-env
-    restart: unless-stopped

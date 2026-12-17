@@ -101,8 +101,10 @@ class SupabaseEmailIndex:
         state = rows[0].get("status")
         if state == "failed":
             return "index_failed"
-        if state != "active":
+        if state in {"queued", "backfilling", "syncing"}:
             return "indexing"
+        if state == "failed":
+            return "index_failed"
         return "no_matches"
 
     def _format_candidates(self, rows: list[dict], query: str, limit: int) -> list[dict]:

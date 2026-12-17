@@ -133,7 +133,9 @@ class SupabaseCrawlState:
             params={
                 "select": "url,depth,attempts",
                 "status": "eq.pending",
-                "order": "first_seen_at.asc,depth.asc",
+                # Process never-attempted URLs first. This prevents a large
+                # site's daily revisit batch from starving newly discovered links.
+                "order": "attempts.asc,first_seen_at.asc,depth.asc",
                 "limit": str(limit),
             },
         )
@@ -187,7 +189,7 @@ class SupabaseCrawlState:
             params={
                 "select": "url",
                 "status": "eq.pending",
-                "order": "first_seen_at.asc,depth.asc",
+                "order": "attempts.asc,first_seen_at.asc,depth.asc",
                 "limit": str(limit),
             },
             prefer="count=exact",

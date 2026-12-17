@@ -1,11 +1,12 @@
-"""Refresh the official website index: python -m kgp_student_assistant.knowledge.ingest."""
+"""Refresh the configured public website index."""
 
 import argparse
 import json
 
 import httpx
 
-from kgp_student_assistant.knowledge.crawler import HOME_URL, WebsiteCrawler
+from kgp_student_assistant.core.config import settings
+from kgp_student_assistant.knowledge.crawler import WebsiteCrawler, configured_seed_urls
 from kgp_student_assistant.knowledge.embedding_worker import try_process_pending_embeddings
 from kgp_student_assistant.knowledge.index import SupabaseWebsiteIndex
 
@@ -13,14 +14,14 @@ from kgp_student_assistant.knowledge.index import SupabaseWebsiteIndex
 def refresh(args: argparse.Namespace) -> dict:
     with httpx.Client(timeout=30) as client:
         result = WebsiteCrawler(client).crawl(
-            args.urls or [HOME_URL], max_pages=args.max_pages, max_depth=args.depth
+            args.urls or configured_seed_urls(),
+            max_pages=args.max_pages or settings.website_max_pages_per_run,
+            max_depth=args.depth if args.depth is not None else settings.website_max_depth,
+            started_by="schedule" if args.scheduled else "manual",
         )
-        if not result.documents:
-            raise ValueError(
-                "No readable pages were fetched. The existing index was left unchanged. "
-                + "; ".join(result.errors[:3])
-            )
-        chunks = SupabaseWebsiteIndex(client).update(result.documents)
+        # Process embeddings even when this crawl batch found no new readable
+        # pages; a previous run may have left embedding work queued.
+        chunks = SupabaseWebsiteIndex(client).update(result.documents) if result.documents else 0
         embedding_report = try_process_pending_embeddings(client)
     return {
         "sources_updated": len({document.url for document in result.documents}),
@@ -39,10 +40,11 @@ def refresh(args: argparse.Namespace) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Index public IIT KGP HTML pages and PDFs.")
+    parser = argparse.ArgumentParser(description="Index configured public websites and PDFs.")
     parser.add_argument("--url", dest="urls", action="append", help="Seed URL; may be repeated.")
-    parser.add_argument("--max-pages", type=int, default=100, help="Fetch at most this many URLs.")
-    parser.add_argument("--depth", type=int, default=10, help="Follow links up to this depth.")
+    parser.add_argument("--max-pages", type=int, help="Fetch at most this many URLs.")
+    parser.add_argument("--depth", type=int, help="Follow links up to this depth.")
+    parser.add_argument("--scheduled", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         report = refresh(args)

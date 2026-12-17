@@ -70,7 +70,20 @@ async def _run_compaction(user_id: str, closed_session: dict | None) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
+    from kgp_student_assistant.core.config import settings
+    from kgp_student_assistant.knowledge.gmail_worker import run_workers
+
+    worker_task = (
+        asyncio.create_task(run_workers(), name="gmail-index-worker")
+        if settings.gmail_worker_enabled
+        else None
+    )
+    try:
+        yield
+    finally:
+        if worker_task is not None:
+            worker_task.cancel()
+            await asyncio.gather(worker_task, return_exceptions=True)
 
 
 app = FastAPI(title="DucKGP API", lifespan=lifespan)
