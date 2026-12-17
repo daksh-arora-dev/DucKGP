@@ -18,7 +18,7 @@ type Resource = StoredFile & {
   uploader_id: string;
 };
 
-const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_BYTES = 200 * 1024 * 1024;
 const EXTENSIONS = ['pdf', 'doc', 'docx', 'pptx', 'xlsx', 'txt', 'png', 'jpg', 'jpeg'];
 
 export default function Library() {
@@ -78,7 +78,7 @@ export default function Library() {
     try {
       if (!userId) throw new Error('Your account is still loading.');
       if (file.size === 0 || file.size > MAX_BYTES) {
-        throw new Error('Choose a nonempty file smaller than 20 MB.');
+        throw new Error('Choose a nonempty file up to 200 MB.');
       }
       const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
       if (!EXTENSIONS.includes(ext)) throw new Error('Unsupported file type.');
@@ -181,6 +181,7 @@ export default function Library() {
         </div>
         <form className="lib-form" onSubmit={upload}>
           <input key={tab} type="file" required accept=".pdf,.doc,.docx,.pptx,.xlsx,.txt,.png,.jpg,.jpeg" onChange={event => setFile(event.target.files?.[0] ?? null)} />
+          <p className="muted">Maximum file size: 200 MB.</p>
           {shared && <>
             <input placeholder="Resource title" value={title} onChange={event => setTitle(event.target.value)} required />
             <input placeholder="Author name" value={author} onChange={event => setAuthor(event.target.value)} required />
