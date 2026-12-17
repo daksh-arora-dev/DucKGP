@@ -21,7 +21,7 @@ interface ProfileCheck {
 
 export default function AuthGate() {
 
-  const { session, loading: authLoading } = useAuth();
+  const { session, loading: authLoading, passwordRecovery, clearPasswordRecovery } = useAuth();
 
   const [profile, setProfile] = useState<ProfileCheck | null>(null);
   const [retryCount, setRetryCount] = useState(0);
@@ -30,7 +30,7 @@ export default function AuthGate() {
 
   useEffect(() => {
 
-    if (!userId) return;
+    if (!userId || passwordRecovery) return;
 
     let cancelled = false;
 
@@ -77,16 +77,21 @@ export default function AuthGate() {
       cancelled = true;
     };
 
-  }, [userId, retryCount]);
+  }, [userId, retryCount, passwordRecovery]);
 
 
-  if (import.meta.env.DEV && import.meta.env.VITE_BYPASS_AUTH === 'true') {
+  if (import.meta.env.DEV && import.meta.env.VITE_BYPASS_AUTH === 'true' && !passwordRecovery) {
     return <App key={userId ?? 'guest'} />;
   }
 
   // 1. Authentication is loading
   if (authLoading) {
     return <div className="auth-page">Checking authentication...</div>;
+  }
+
+  // Supabase sends this event after a user opens a password reset link.
+  if (passwordRecovery) {
+    return <Login key="password-recovery" recoveryMode onRecoveryComplete={clearPasswordRecovery} />;
   }
 
   // 2. Not authenticated

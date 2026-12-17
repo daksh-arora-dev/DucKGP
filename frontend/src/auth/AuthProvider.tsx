@@ -13,6 +13,8 @@ import { supabase } from '../lib/supabase';
 interface AuthContextType {
   session: Session | null;
   loading: boolean;
+  passwordRecovery: boolean;
+  clearPasswordRecovery: () => void;
 }
 
 // 2. Create React Context
@@ -28,13 +30,16 @@ export function AuthProvider({
 }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
 
   useEffect(() => {
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    } = supabase.auth.onAuthStateChange((event, newSession) => {
       setSession(newSession);
       setLoading(false);
+      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
+      if (event === 'SIGNED_OUT') setPasswordRecovery(false);
     });
 
     return () => {
@@ -43,7 +48,12 @@ export function AuthProvider({
   }, []);
 
   return (
-    <AuthContext.Provider value={{ session, loading }}>
+    <AuthContext.Provider value={{
+      session,
+      loading,
+      passwordRecovery,
+      clearPasswordRecovery: () => setPasswordRecovery(false),
+    }}>
       {children}
     </AuthContext.Provider>
   );
